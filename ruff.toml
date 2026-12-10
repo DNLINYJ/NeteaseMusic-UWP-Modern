@@ -1,0 +1,28 @@
+line-length = 120
+target-version = "py312"
+extend-exclude = [
+    "build",
+    "dist",
+    "native-build",
+    "*-build",
+    "verify-build",
+    "baseline-x64",
+    "work",
+]
+
+[lint]
+select = ["E", "F", "W", "I", "UP", "B"]
+ignore = [
+    "E501",  # Long hex/assembly/JSON lines handled by formatter where safe
+]
+
+[lint.per-file-ignores]
+# Standalone subdirectory scripts modify sys.path to import workspace-root modules
+"analysis_*/**/*.py" = ["E402"]
+"api_research/**/*.py" = ["E402"]
+"chain_lab/*.py" = ["E402"]
+
+[format]
+quote-style = "double"
+indent-style = "space"
+line-ending = "lf"

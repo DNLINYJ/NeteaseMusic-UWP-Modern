@@ -1,0 +1,11 @@
+{
+  "http": 200,
+  "wire_bytes_after_http_decompression": 937152,
+  "content_encoding": "gzip",
+  "content_type": "text/plain;charset=UTF-8",
+  "eapi_encrypted": true,
+  "inner_gzip": false,
+  "inner_bytes": 937147,
+  "code": 200,
+  "rows": 1000
+}

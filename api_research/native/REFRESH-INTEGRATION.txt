@@ -1,0 +1,140 @@
+Native refresh integration, x64 version 3.1.0.14, 2026-12-02
+
+Sources
+  refresh_core.cpp/.h: protocol, cookie normalization, response handling
+  refresh_hook.cpp/.h: original UWP response-header integration and diagnostics
+  refresh_state.h: single-flight, cooldown, login exclusion, acknowledgement
+  refresh_grant.cpp/.h: exact-path refresh credentials and account binding
+  web_refresh.cpp/.h: the website's same-origin refresh protocol
+  expiry_dispatch.cpp/.h: observe the original IHttpFilter send operation
+  expired_request.cpp/.h: interpret the server's error and replay an authorized read
+Link these into the same helper as auth_hook with C++20, C++/WinRT, windowsapp.lib and bcrypt.lib.
+auth_hook supplies NcmAuthEpoch() and calls NcmRefreshBeginLogin() immediately
+after incrementing the epoch when a new login begins.
+
+Dispatch boundary
+  NcmDispatchResponseHeaders(self, out, originalFunction, slot, &handled)
+Only slot 8 on the exact IHttpResponseMessage interface pointer is handled.
+Unknown objects/interfaces continue through the old dispatch unchanged. The
+original header getter runs exactly once. Pending Set-Cookie is appended to this
+collection; the original managed response parser calls CookieService.SetCookies.
+That original path updates the old static EAPI token fields and persisted settings.
+
+Authority and formats
+Current identity comes from:
+  ApplicationData.Current.LocalSettings.Containers["usersettings"].Values["cookies"]
+The x64 app synchronously writes that key before its cookie setter returns.
+QQ login stores a semicolon-separated Cookie header. Ordinary API responses can
+store complete, comma-separated Set-Cookie records. Both formats are supported.
+Domain, Path, Expires, Max-Age and other cookie attributes are filtered out of the
+request Cookie header. The original managed setter supplies the active account.
+The Windows cookie jar holds the server's path-specific refresh grant when available.
+After a confirmed access-token rotation an already-buffered ordinary request may
+be checked in process for use of the new token. Only the matching count is exported.
+
+Eligibility and lifecycle
+- Only HTTPS music.163.com /api/ or /eapi/ responses trigger this observer.
+- Login/logout/register/binding/SNS/callback requests do not trigger refresh.
+- A nonempty authoritative MUSIC_U is required. If an explicit outgoing Cookie
+  header has a different MUSIC_U, that old response is skipped.
+- One background request at a time, six-hour cooldown per observed session.
+- BeginLogin captures and blocks the previous token identity until a different
+  nonempty token becomes authoritative; old in-flight responses cannot start a new
+  job merely because they arrive after the login epoch increments.
+- Jobs and pending updates are rejected when epoch or authoritative identity changes.
+- code 301/302 suppresses retries for that session and requires renewed authorization.
+- Pending updates are delivered on a later matching original response. They remain
+  queued until the desired authoritative cookie values are observed, because an
+  HTTP-200 business-error response may not consume Set-Cookie in the old app.
+- The helper marks its own injected header collection with an epoch plus hash in
+  Request.Properties. A repeated header getter does not mistake it for a new server
+  rotation or append it again. The marker contains no cookie values.
+
+Upstream request
+  POST https://music.163.com/eapi/login/token/refresh
+  EAPI signed internal path: /api/login/token/refresh
+The app chooses the exact EAPI, API or WEB refresh path matching the grant issued
+for the authenticated session. With ordinary login and CSRF cookies, version 12 selects
+the website's same-origin WEAPI refresh as its sole request. The EAPI request uses the UWP's original
+path/MD5 wrapper and its stored device ID. The site uses the WEAPI variant with
+the browser's CSRF cookie. Session cookies are supplied from the app. TLS certificate
+verification remains enabled, redirects and automatic cookie-store sharing disabled.
+Each operation has a 25-second timeout; code 301 is not retried.
+Primary implementation references:
+  https://github.com/NeteaseCloudMusicApiEnhanced/api-enhanced/blob/main/module/login_refresh.js
+  https://github.com/NeteaseCloudMusicApiEnhanced/api-enhanced/blob/main/util/config.json
+  https://github.com/NeteaseCloudMusicApiEnhanced/api-enhanced/blob/main/util/request.js
+
+Meaning of success
+Each route records the HTTP result, outer code and inner bizCode. On the installed
+version 11 test package an extant QQ session without a refresh grant received HTTP
+200, outer code 200 and inner bizCode 400. Eleven MUSIC_A_T and eleven MUSIC_R_T
+records belonged to telemetry paths. No MUSIC_U was issued in this observation.
+The user then completed QQ authorization in the same test process. Exactly one
+verified login callback was seen. A root MUSIC_U was present during that callback.
+The three refresh paths yielded zero eligible bindings. The process recorded its
+second EAPI refresh, again with outer 200, inner bizCode 400, and no new MUSIC_U.
+The post-login snapshot is runtime-refresh-qq-relogin-11.json. Version 12 reused
+that session and tested the website request with its original CSRF cookie. The server
+again returned inner bizCode 400 and issued no login token (runtime-refresh-web-12.json).
+A nonempty accepted MUSIC_U Set-Cookie is recorded separately from token rotation.
+If the token value changes, the authority must later contain that successor before
+rotation acknowledgement is counted. If the server returns the same token value,
+name/value agreement establishes the desired client cookie state; it does NOT prove
+a new disk write, because the QQ flat format does not preserve per-cookie expiry.
+Code 200 without a cookie update is distinguishable and is not reported as rotation.
+
+The helper tracks whole-session delivery, original-client persistence, subsequent
+EAPI use, and acquisition of a scoped refresh grant independently. See
+read_test_diagnostics.py for the named fields and runtime-refresh-scope-11.json
+for a credential-free observation. A valid grant depends on the actual QQ login.
+
+Read-only diagnostics (no tokens, hashes, URLs or account IDs)
+All exported atomics are uint64, eight bytes each.
+NcmRefreshCounters[18], 144 bytes:
+  0 observed, 1 noCookie, 2 fromSettings, 3 loginBlocked, 4 wrongHost,
+  5 sensitive, 6 liveMismatch, 7 scheduled, 8 completed, 9 MUSIC_U update received,
+  10 rejected, 11 discarded, 12 injected, 13 failures,
+  14 http2xx, 15 http3xx, 16 http4xx, 17 http5xx.
+NcmRefreshAcknowledged, 8 bytes: desired cookie-value state acknowledged.
+NcmRefreshTokenRotations[2], 16 bytes:
+  server returned a different MUSIC_U; authority later contained that successor.
+NcmRefreshLastResult[4], 32 bytes:
+  HTTP status; business code (signed low 32 bits); accepted Set-Cookie count;
+  whether MUSIC_U was among accepted updates.
+NcmRefreshAuthorityState[4], 32 bytes:
+  flags; root container count; usersettings value count; stored cookie-record count.
+Flags: 1 settings readable, 2 usersettings exists, 4 cookies key exists,
+8 string unboxed, 16 raw nonempty, 32 raw contains MUSIC_U=,
+64 normalized MUSIC_U recognized, 128 MUSIC_U retained, 256 token nonempty,
+512 root.Values also has a cookies key. Normal signed-in flags are 511.
+NcmGetRefreshDiagnostics returns these counters as HSTRING JSON; caller deletes it.
+
+Validation
+The sender adapter distinguishes HTTP 200 with business code 301 from HTTP redirects.
+For the listed read-only EAPI routes it can also consume an authentication-specific
+HTTP 401. It verifies the signed request belongs to the currently active account.
+One urgent refresh with an issuer-bound grant can run within the normal six-hour
+cooldown. A successful issuer response must explicitly provide a live MUSIC_U before
+the read is attempted again. The original response remains available when renewal
+is unavailable or rejected. Unknown-length response bodies are inspected through
+a bounded prefix. The caller can still read the entire original response.
+
+The local issuer fixtures exercise the production RefreshLogin implementation and
+request processing. See expired_request_test_results.json for the three cases,
+the actual unauthenticated cloud read, and the limits of these observations.
+The matched tests do not expire a user's active session or access a user's tokens.
+
+Native tests cover mixed persisted formats, Expires commas, Max-Age precedence,
+deletions, domain isolation, rejected sessions, same-token desired-state agreement,
+changed-token acknowledgement, no anonymous refresh, single-flight, cooldown,
+login-window stale responses, epoch changes, exact interface/slot dispatch and
+original getter return. The localhost fake-cookie probe confirmed automatic WinRT
+cookies are sent on the wire without appearing in RequestMessage.Headers.
+A real test-package run reached scheduled=1/completed=1 after the dual-format fix;
+current-host business status and final actual rotation must be checked with the
+exported counters in the integrated build. Standalone mocks cannot prove renewal
+of a real account and cannot reproduce AppContainer network policy.
+
+The permission-completion proxy shares NcmRefreshTokenAllowed() so a previous
+session blocked during a new login cannot complete old permission data.

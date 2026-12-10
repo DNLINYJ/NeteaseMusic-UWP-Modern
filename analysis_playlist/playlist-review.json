@@ -1,0 +1,712 @@
+{
+  "default_limit": 100000,
+  "constants_changed": 70,
+  "function_evidence": [
+    {
+      "function": "0x180f4ac20",
+      "group": "queue_capacity",
+      "changed_instruction_addresses": [
+        "0x180f4ae24",
+        "0x180f4b3f3",
+        "0x180f4c5c0"
+      ],
+      "proof": "Central add/replace queue processing. Called from 0x180F49C00; list/dictionary dynamic capacity grows. Negative limit controls excess-old-items removal.",
+      "verified_call_chains": [],
+      "pseudocode_file": "180f4ac20.c"
+    },
+    {
+      "function": "0x180f4cf70",
+      "group": "queue_capacity",
+      "changed_instruction_addresses": [
+        "0x180f4d690"
+      ],
+      "proof": "Central add/replace queue processing. Called from 0x180F49C00; list/dictionary dynamic capacity grows. Negative limit controls excess-old-items removal.",
+      "verified_call_chains": [],
+      "pseudocode_file": "180f4cf70.c"
+    },
+    {
+      "function": "0x180f7cfa0",
+      "group": "selection_resolver",
+      "changed_instruction_addresses": [
+        "0x180f7d085"
+      ],
+      "proof": "Async selection resolver stops when resolved list count reaches a1+64. Caller supplies this limit before dispatching 0x180F49C00.",
+      "verified_call_chains": [],
+      "pseudocode_file": null
+    },
+    {
+      "function": "0x1811a3590",
+      "group": "playback_window",
+      "changed_instruction_addresses": [
+        "0x1811a360a",
+        "0x1811a3627"
+      ],
+      "proof": "Constructs a window from existing song list around selected index, or caps selected song accumulation, then invokes a verified playback/append call chain.",
+      "verified_call_chains": [
+        [
+          "0x180F6B4C0",
+          "0x180F6B5A0",
+          "0x180F6BC30",
+          "0x180F49C00"
+        ]
+      ],
+      "pseudocode_file": "1811a3590.c"
+    },
+    {
+      "function": "0x1811c8240",
+      "group": "playback_window",
+      "changed_instruction_addresses": [
+        "0x1811c869a",
+        "0x1811c88ec"
+      ],
+      "proof": "Constructs a window from existing song list around selected index, or caps selected song accumulation, then invokes a verified playback/append call chain.",
+      "verified_call_chains": [
+        [
+          "0x180F6B4C0",
+          "0x180F6B5A0",
+          "0x180F6BC30",
+          "0x180F49C00"
+        ],
+        [
+          "0x181152000",
+          "0x1811520B0",
+          "0x181152530",
+          "0x180F49C00"
+        ]
+      ],
+      "pseudocode_file": "1811c8240.c"
+    },
+    {
+      "function": "0x1811c9460",
+      "group": "playback_window",
+      "changed_instruction_addresses": [
+        "0x1811c98ba",
+        "0x1811c9b0c"
+      ],
+      "proof": "Constructs a window from existing song list around selected index, or caps selected song accumulation, then invokes a verified playback/append call chain.",
+      "verified_call_chains": [
+        [
+          "0x180F6B4C0",
+          "0x180F6B5A0",
+          "0x180F6BC30",
+          "0x180F49C00"
+        ],
+        [
+          "0x181152000",
+          "0x1811520B0",
+          "0x181152530",
+          "0x180F49C00"
+        ]
+      ],
+      "pseudocode_file": "1811c9460.c"
+    },
+    {
+      "function": "0x1811e6de0",
+      "group": "playback_window",
+      "changed_instruction_addresses": [
+        "0x1811e6e2f",
+        "0x1811e6e4b"
+      ],
+      "proof": "Constructs a window from existing song list around selected index, or caps selected song accumulation, then invokes a verified playback/append call chain.",
+      "verified_call_chains": [
+        [
+          "0x180F6B4C0",
+          "0x180F6B5A0",
+          "0x180F6BC30",
+          "0x180F49C00"
+        ]
+      ],
+      "pseudocode_file": "1811e6de0.c"
+    },
+    {
+      "function": "0x1811ea830",
+      "group": "playback_window",
+      "changed_instruction_addresses": [
+        "0x1811ea8a2",
+        "0x1811ea8c2"
+      ],
+      "proof": "Constructs a window from existing song list around selected index, or caps selected song accumulation, then invokes a verified playback/append call chain.",
+      "verified_call_chains": [
+        [
+          "0x180F6B4C0",
+          "0x180F6B5A0",
+          "0x180F6BC30",
+          "0x180F49C00"
+        ]
+      ],
+      "pseudocode_file": "1811ea830.c"
+    },
+    {
+      "function": "0x1811f0000",
+      "group": "playback_window",
+      "changed_instruction_addresses": [
+        "0x1811f0080",
+        "0x1811f009d"
+      ],
+      "proof": "Constructs a window from existing song list around selected index, or caps selected song accumulation, then invokes a verified playback/append call chain.",
+      "verified_call_chains": [
+        [
+          "0x180F68B80",
+          "0x180F68C60",
+          "0x180F69280",
+          "0x180F49C00"
+        ]
+      ],
+      "pseudocode_file": "1811f0000.c"
+    },
+    {
+      "function": "0x1811f10f0",
+      "group": "playback_window",
+      "changed_instruction_addresses": [
+        "0x1811f1168",
+        "0x1811f1188"
+      ],
+      "proof": "Constructs a window from existing song list around selected index, or caps selected song accumulation, then invokes a verified playback/append call chain.",
+      "verified_call_chains": [
+        [
+          "0x180F6B4C0",
+          "0x180F6B5A0",
+          "0x180F6BC30",
+          "0x180F49C00"
+        ]
+      ],
+      "pseudocode_file": "1811f10f0.c"
+    },
+    {
+      "function": "0x1811fa060",
+      "group": "playback_window",
+      "changed_instruction_addresses": [
+        "0x1811fa0da",
+        "0x1811fa0f7"
+      ],
+      "proof": "Constructs a window from existing song list around selected index, or caps selected song accumulation, then invokes a verified playback/append call chain.",
+      "verified_call_chains": [
+        [
+          "0x180F68B80",
+          "0x180F68C60",
+          "0x180F69280",
+          "0x180F49C00"
+        ]
+      ],
+      "pseudocode_file": "1811fa060.c"
+    },
+    {
+      "function": "0x1811fabb0",
+      "group": "playback_window",
+      "changed_instruction_addresses": [
+        "0x1811fac2a",
+        "0x1811fac47"
+      ],
+      "proof": "Constructs a window from existing song list around selected index, or caps selected song accumulation, then invokes a verified playback/append call chain.",
+      "verified_call_chains": [
+        [
+          "0x180F6B4C0",
+          "0x180F6B5A0",
+          "0x180F6BC30",
+          "0x180F49C00"
+        ]
+      ],
+      "pseudocode_file": "1811fabb0.c"
+    },
+    {
+      "function": "0x1812017c0",
+      "group": "play_all_load_target",
+      "changed_instruction_addresses": [
+        "0x1812018c0",
+        "0x1812018ca"
+      ],
+      "proof": "Triggers existing LoadUntil(totalTarget) async routine 0x1811FFFD0, bounded by complete ID list count. Its 0x181200370/0x181200A20 request batches stay at 1000.",
+      "verified_call_chains": [],
+      "pseudocode_file": "1812017c0.c"
+    },
+    {
+      "function": "0x181201930",
+      "group": "playback_window",
+      "changed_instruction_addresses": [
+        "0x1812019a6",
+        "0x1812019c0"
+      ],
+      "proof": "Constructs a window from existing song list around selected index, or caps selected song accumulation, then invokes a verified playback/append call chain.",
+      "verified_call_chains": [
+        [
+          "0x180F6B4C0",
+          "0x180F6B5A0",
+          "0x180F6BC30",
+          "0x180F49C00"
+        ]
+      ],
+      "pseudocode_file": "181201930.c"
+    },
+    {
+      "function": "0x1812049a0",
+      "group": "playlist_cache_window",
+      "changed_instruction_addresses": [
+        "0x1812049dc"
+      ],
+      "proof": "Initial/cached list range via 0x181203290(this,0,count), then adds items or loads cached details. Dynamic list bounds are checked by the original routine.",
+      "verified_call_chains": [],
+      "pseudocode_file": "1812049a0.c"
+    },
+    {
+      "function": "0x181204ca0",
+      "group": "play_all_load_target",
+      "changed_instruction_addresses": [
+        "0x181204cd8",
+        "0x181204ce2"
+      ],
+      "proof": "Triggers existing LoadUntil(totalTarget) async routine 0x1811FFFD0, bounded by complete ID list count. Its 0x181200370/0x181200A20 request batches stay at 1000.",
+      "verified_call_chains": [],
+      "pseudocode_file": "181204ca0.c"
+    },
+    {
+      "function": "0x1812087d0",
+      "group": "playlist_cache_window",
+      "changed_instruction_addresses": [
+        "0x18120880c"
+      ],
+      "proof": "Initial/cached list range via 0x181203290(this,0,count), then adds items or loads cached details. Dynamic list bounds are checked by the original routine.",
+      "verified_call_chains": [],
+      "pseudocode_file": "1812087d0.c"
+    },
+    {
+      "function": "0x18120bea0",
+      "group": "playback_window",
+      "changed_instruction_addresses": [
+        "0x18120bf20",
+        "0x18120bf3d"
+      ],
+      "proof": "Constructs a window from existing song list around selected index, or caps selected song accumulation, then invokes a verified playback/append call chain.",
+      "verified_call_chains": [
+        [
+          "0x180F68B80",
+          "0x180F68C60",
+          "0x180F69280",
+          "0x180F49C00"
+        ]
+      ],
+      "pseudocode_file": "18120bea0.c"
+    },
+    {
+      "function": "0x18120dc80",
+      "group": "playback_window",
+      "changed_instruction_addresses": [
+        "0x18120dd00",
+        "0x18120dd1d"
+      ],
+      "proof": "Constructs a window from existing song list around selected index, or caps selected song accumulation, then invokes a verified playback/append call chain.",
+      "verified_call_chains": [
+        [
+          "0x180F6B4C0",
+          "0x180F6B5A0",
+          "0x180F6BC30",
+          "0x180F49C00"
+        ]
+      ],
+      "pseudocode_file": "18120dc80.c"
+    },
+    {
+      "function": "0x181210b50",
+      "group": "playback_window",
+      "changed_instruction_addresses": [
+        "0x181210bd0",
+        "0x181210bed"
+      ],
+      "proof": "Constructs a window from existing song list around selected index, or caps selected song accumulation, then invokes a verified playback/append call chain.",
+      "verified_call_chains": [
+        [
+          "0x180F6B4C0",
+          "0x180F6B5A0",
+          "0x180F6BC30",
+          "0x180F49C00"
+        ]
+      ],
+      "pseudocode_file": "181210b50.c"
+    },
+    {
+      "function": "0x18121d490",
+      "group": "playback_window",
+      "changed_instruction_addresses": [
+        "0x18121d502",
+        "0x18121d51b"
+      ],
+      "proof": "Constructs a window from existing song list around selected index, or caps selected song accumulation, then invokes a verified playback/append call chain.",
+      "verified_call_chains": [
+        [
+          "0x180F6B4C0",
+          "0x180F6B5A0",
+          "0x180F6BC30",
+          "0x180F49C00"
+        ]
+      ],
+      "pseudocode_file": "18121d490.c"
+    },
+    {
+      "function": "0x181224020",
+      "group": "playback_window",
+      "changed_instruction_addresses": [
+        "0x18122409a",
+        "0x1812240b7"
+      ],
+      "proof": "Constructs a window from existing song list around selected index, or caps selected song accumulation, then invokes a verified playback/append call chain.",
+      "verified_call_chains": [
+        [
+          "0x180F6B4C0",
+          "0x180F6B5A0",
+          "0x180F6BC30",
+          "0x180F49C00"
+        ]
+      ],
+      "pseudocode_file": "181224020.c"
+    },
+    {
+      "function": "0x1812303b0",
+      "group": "playlist_request_n",
+      "changed_instruction_addresses": [
+        "0x181230548"
+      ],
+      "proof": "Request n field: /eapi/v3/playlist/detail via 0x1812319E0 -> 0x181231CB0; /eapi/playlist/v4/detail via 0x1813E2350; privilege via 0x1813E2140.",
+      "verified_call_chains": [],
+      "pseudocode_file": null
+    },
+    {
+      "function": "0x181306430",
+      "group": "playback_window",
+      "changed_instruction_addresses": [
+        "0x1813064aa",
+        "0x1813064c7"
+      ],
+      "proof": "Constructs a window from existing song list around selected index, or caps selected song accumulation, then invokes a verified playback/append call chain.",
+      "verified_call_chains": [
+        [
+          "0x180F6B4C0",
+          "0x180F6B5A0",
+          "0x180F6BC30",
+          "0x180F49C00"
+        ]
+      ],
+      "pseudocode_file": "181306430.c"
+    },
+    {
+      "function": "0x181312a90",
+      "group": "playback_window",
+      "changed_instruction_addresses": [
+        "0x181312b0a",
+        "0x181312b27"
+      ],
+      "proof": "Constructs a window from existing song list around selected index, or caps selected song accumulation, then invokes a verified playback/append call chain.",
+      "verified_call_chains": [
+        [
+          "0x180F6B4C0",
+          "0x180F6B5A0",
+          "0x180F6BC30",
+          "0x180F49C00"
+        ]
+      ],
+      "pseudocode_file": "181312a90.c"
+    },
+    {
+      "function": "0x18137f7e0",
+      "group": "playback_window",
+      "changed_instruction_addresses": [
+        "0x18137f847",
+        "0x18137f860"
+      ],
+      "proof": "Constructs a window from existing song list around selected index, or caps selected song accumulation, then invokes a verified playback/append call chain.",
+      "verified_call_chains": [
+        [
+          "0x180F68B80",
+          "0x180F68C60",
+          "0x180F69280",
+          "0x180F49C00"
+        ]
+      ],
+      "pseudocode_file": "18137f7e0.c"
+    },
+    {
+      "function": "0x18137fb40",
+      "group": "playback_window",
+      "changed_instruction_addresses": [
+        "0x18137fba7",
+        "0x18137fbc0"
+      ],
+      "proof": "Constructs a window from existing song list around selected index, or caps selected song accumulation, then invokes a verified playback/append call chain.",
+      "verified_call_chains": [
+        [
+          "0x180F6B4C0",
+          "0x180F6B5A0",
+          "0x180F6BC30",
+          "0x180F49C00"
+        ]
+      ],
+      "pseudocode_file": "18137fb40.c"
+    },
+    {
+      "function": "0x18138d020",
+      "group": "playback_window",
+      "changed_instruction_addresses": [
+        "0x18138d07c"
+      ],
+      "proof": "Constructs a window from existing song list around selected index, or caps selected song accumulation, then invokes a verified playback/append call chain.",
+      "verified_call_chains": [
+        [
+          "0x181152000",
+          "0x1811520B0",
+          "0x181152530",
+          "0x180F49C00"
+        ]
+      ],
+      "pseudocode_file": "18138d020.c"
+    },
+    {
+      "function": "0x18138d4b0",
+      "group": "playback_window",
+      "changed_instruction_addresses": [
+        "0x18138d513"
+      ],
+      "proof": "Constructs a window from existing song list around selected index, or caps selected song accumulation, then invokes a verified playback/append call chain.",
+      "verified_call_chains": [
+        [
+          "0x181152000",
+          "0x1811520B0",
+          "0x181152530",
+          "0x180F49C00"
+        ]
+      ],
+      "pseudocode_file": "18138d4b0.c"
+    },
+    {
+      "function": "0x18138db40",
+      "group": "playback_window",
+      "changed_instruction_addresses": [
+        "0x18138db47",
+        "0x18138db61",
+        "0x18138db6f",
+        "0x18138db7b"
+      ],
+      "proof": "Constructs a window from existing song list around selected index, or caps selected song accumulation, then invokes a verified playback/append call chain. Pure helper called by 0x18138D790; its output feeds 0x181152000. Actual full machine code exercised under Unicorn.",
+      "verified_call_chains": [],
+      "pseudocode_file": "18138db40.c"
+    },
+    {
+      "function": "0x18138dbe0",
+      "group": "playback_window",
+      "changed_instruction_addresses": [
+        "0x18138dc43"
+      ],
+      "proof": "Constructs a window from existing song list around selected index, or caps selected song accumulation, then invokes a verified playback/append call chain.",
+      "verified_call_chains": [
+        [
+          "0x181152000",
+          "0x1811520B0",
+          "0x181152530",
+          "0x180F49C00"
+        ]
+      ],
+      "pseudocode_file": "18138dbe0.c"
+    },
+    {
+      "function": "0x18138de30",
+      "group": "playback_window",
+      "changed_instruction_addresses": [
+        "0x18138de93"
+      ],
+      "proof": "Constructs a window from existing song list around selected index, or caps selected song accumulation, then invokes a verified playback/append call chain.",
+      "verified_call_chains": [
+        [
+          "0x181152000",
+          "0x1811520B0",
+          "0x181152530",
+          "0x180F49C00"
+        ]
+      ],
+      "pseudocode_file": "18138de30.c"
+    },
+    {
+      "function": "0x18138e0b0",
+      "group": "playback_window",
+      "changed_instruction_addresses": [
+        "0x18138e10c"
+      ],
+      "proof": "Constructs a window from existing song list around selected index, or caps selected song accumulation, then invokes a verified playback/append call chain.",
+      "verified_call_chains": [
+        [
+          "0x181152000",
+          "0x1811520B0",
+          "0x181152530",
+          "0x180F49C00"
+        ]
+      ],
+      "pseudocode_file": "18138e0b0.c"
+    },
+    {
+      "function": "0x18138ea90",
+      "group": "playback_window",
+      "changed_instruction_addresses": [
+        "0x18138eaf3"
+      ],
+      "proof": "Constructs a window from existing song list around selected index, or caps selected song accumulation, then invokes a verified playback/append call chain.",
+      "verified_call_chains": [
+        [
+          "0x181152000",
+          "0x1811520B0",
+          "0x181152530",
+          "0x180F49C00"
+        ]
+      ],
+      "pseudocode_file": "18138ea90.c"
+    },
+    {
+      "function": "0x18138ece0",
+      "group": "playback_window",
+      "changed_instruction_addresses": [
+        "0x18138ed25"
+      ],
+      "proof": "Constructs a window from existing song list around selected index, or caps selected song accumulation, then invokes a verified playback/append call chain.",
+      "verified_call_chains": [
+        [
+          "0x181152000",
+          "0x1811520B0",
+          "0x181152530",
+          "0x180F49C00"
+        ]
+      ],
+      "pseudocode_file": "18138ece0.c"
+    },
+    {
+      "function": "0x18138ef60",
+      "group": "playback_window",
+      "changed_instruction_addresses": [
+        "0x18138efbc"
+      ],
+      "proof": "Constructs a window from existing song list around selected index, or caps selected song accumulation, then invokes a verified playback/append call chain.",
+      "verified_call_chains": [
+        [
+          "0x181152000",
+          "0x1811520B0",
+          "0x181152530",
+          "0x180F49C00"
+        ]
+      ],
+      "pseudocode_file": "18138ef60.c"
+    },
+    {
+      "function": "0x18138f890",
+      "group": "playback_window",
+      "changed_instruction_addresses": [
+        "0x18138f8fc",
+        "0x18138f915"
+      ],
+      "proof": "Constructs a window from existing song list around selected index, or caps selected song accumulation, then invokes a verified playback/append call chain.",
+      "verified_call_chains": [
+        [
+          "0x180F6B4C0",
+          "0x180F6B5A0",
+          "0x180F6BC30",
+          "0x180F49C00"
+        ]
+      ],
+      "pseudocode_file": "18138f890.c"
+    },
+    {
+      "function": "0x1813e0e00",
+      "group": "playlist_request_n",
+      "changed_instruction_addresses": [
+        "0x1813e1155"
+      ],
+      "proof": "Request n field: /eapi/v3/playlist/detail via 0x1812319E0 -> 0x181231CB0; /eapi/playlist/v4/detail via 0x1813E2350; privilege via 0x1813E2140.",
+      "verified_call_chains": [],
+      "pseudocode_file": "1813e0e00.c"
+    },
+    {
+      "function": "0x1813e1260",
+      "group": "playlist_cache_window",
+      "changed_instruction_addresses": [
+        "0x1813e13bc"
+      ],
+      "proof": "Initial/cached list range via 0x181203290(this,0,count), then adds items or loads cached details. Dynamic list bounds are checked by the original routine.",
+      "verified_call_chains": [],
+      "pseudocode_file": "1813e1260.c"
+    },
+    {
+      "function": "0x1813e1f90",
+      "group": "playlist_request_n",
+      "changed_instruction_addresses": [
+        "0x1813e202e"
+      ],
+      "proof": "Request n field: /eapi/v3/playlist/detail via 0x1812319E0 -> 0x181231CB0; /eapi/playlist/v4/detail via 0x1813E2350; privilege via 0x1813E2140.",
+      "verified_call_chains": [],
+      "pseudocode_file": null
+    },
+    {
+      "function": "0x1813e21a0",
+      "group": "playlist_request_n",
+      "changed_instruction_addresses": [
+        "0x1813e2246"
+      ],
+      "proof": "Request n field: /eapi/v3/playlist/detail via 0x1812319E0 -> 0x181231CB0; /eapi/playlist/v4/detail via 0x1813E2350; privilege via 0x1813E2140.",
+      "verified_call_chains": [],
+      "pseudocode_file": null
+    },
+    {
+      "function": "0x181401e90",
+      "group": "playback_window",
+      "changed_instruction_addresses": [
+        "0x181401f02",
+        "0x181401f22"
+      ],
+      "proof": "Constructs a window from existing song list around selected index, or caps selected song accumulation, then invokes a verified playback/append call chain.",
+      "verified_call_chains": [
+        [
+          "0x180F6B4C0",
+          "0x180F6B5A0",
+          "0x180F6BC30",
+          "0x180F49C00"
+        ]
+      ],
+      "pseudocode_file": "181401e90.c"
+    }
+  ],
+  "no_network_batch_enlargement": [
+    "0x18120061a",
+    "0x18120062e",
+    "0x181200a7b",
+    "0x181200a94",
+    "0x181231121",
+    "0x181231486",
+    "0x18123148f",
+    "0x1812315b2"
+  ],
+  "deliberately_not_patched": [
+    {
+      "function": "0x181118C50",
+      "reason": "Timestamped diagnostic log ring buffer (yyyy-MM-ddTHH:mm:ss.fff); unrelated 1000 records."
+    },
+    {
+      "function": "0x1810EB180",
+      "reason": "Numeric encoding/decoding bounds for 10-bit chunks; unrelated 1000."
+    },
+    {
+      "function": "0x18139D410",
+      "reason": "Unidentified pure return-1000 getter with no code callers; no evidence it is a playback constraint."
+    },
+    {
+      "function": "0x1814146B0",
+      "reason": "Unidentified pure return-1000 getter with no code callers; no evidence it is a playback constraint."
+    }
+  ],
+  "validation": {
+    "playlist_tests": 9,
+    "native_hook_tests": 4,
+    "native_helper_random_cases": 200,
+    "large_playlist_fixture": {
+      "id": 2064374432,
+      "trackCount": 9214
+    },
+    "gui_status": "Not yet exercised by this agent"
+  },
+  "limitations": [
+    "70 constants were semantically traced to playback/window/load/request paths. Actual GUI and protected/native AOT runtime remain untested by this agent.",
+    "Raising n cannot force server to include all song detail objects. Existing ID-list and batch-detail path is preserved and its total target is raised; requires integration verification.",
+    "100000 is a practical replacement cap, not mathematical unlimited capacity."
+  ]
+}

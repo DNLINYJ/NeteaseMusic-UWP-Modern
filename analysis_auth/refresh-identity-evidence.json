@@ -1,0 +1,44 @@
+{
+  "scope": "Read-only original native code + historical non-secret metadata shape; no current token/device value read",
+  "deviceId": {
+    "source": "Windows.Storage.ApplicationData.Current.LocalSettings.Containers[appsettings].Values[deviceUniqueID]",
+    "read_function": "0x180FA58D0",
+    "write_function": "0x180E7F940",
+    "initialize_function": "0x180FA5860",
+    "policy": "reuse existing value; do not generate or replace a device ID"
+  },
+  "os": {
+    "value": "uwp",
+    "frozen_string_va": "0x180B6B6A0",
+    "initializer": "0x180FA57C0"
+  },
+  "osver": {
+    "source": "Windows.System.Profile.AnalyticsInfo.VersionInfo.DeviceFamilyVersion",
+    "format": "four decimal UInt16 components at bits 48,32,16,0",
+    "native_function": "0x180E48970"
+  },
+  "appver": {
+    "source": "Windows.ApplicationModel.Package.Current.Id.Version",
+    "format": "Major.Minor.Build (original System.Version.ToString(3))",
+    "native_functions": [
+      "0x180E48800",
+      "0x180FA57C0 at 0x180FA5850"
+    ]
+  },
+  "requestId": {
+    "source": "fresh Guid per request",
+    "shape": "36-character UUID string",
+    "native_callsite": "0x180E77F51 / 0x180E77F64",
+    "historical_request_validation": "shape checked only; value not copied"
+  },
+  "standard_refresh_sources": [
+    "https://raw.githubusercontent.com/NeteaseCloudMusicApiEnhanced/api-enhanced/main/module/login_refresh.js",
+    "https://raw.githubusercontent.com/NeteaseCloudMusicApiEnhanced/api-enhanced/main/util/request.js",
+    "https://raw.githubusercontent.com/NeteaseCloudMusicApiEnhanced/api-enhanced/main/util/config.json"
+  ],
+  "limits": [
+    "No reliable primary-source claim found that a fresh QQ session necessarily returns code 200 without renewing cookies.",
+    "HTTP/business 200 is not proof of a new token, cookie expiry extension or server-side session lifetime extension.",
+    "Current accepted-cookie count zero must be distinguished from raw Set-Cookie count zero."
+  ]
+}

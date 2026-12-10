@@ -1,0 +1,69 @@
+{
+  "implemented_files": [
+    "qr_protocol.h",
+    "qr_protocol.cpp"
+  ],
+  "interfaces": [
+    "ncm::QrChallenge BeginQrLogin()",
+    "ncm::QrChallenge BeginQrLogin(QrTransport, QrCancelled, QrClock, lifetime)",
+    "ncm::QrCheckResult CheckQrLogin(QrChallenge&, QrCancelled)",
+    "ncm::CancelQrLogin(QrChallenge&)"
+  ],
+  "execution_contract": "Synchronous protocol core on background MTA. Serialize calls per challenge. In-flight cancellation uses caller-supplied thread-safe callback; owner-thread CancelQrLogin clears terminal secrets. UI owns QR rendering, user interaction, generation/epoch checks and the existing-handler bridge.",
+  "security_behavior": [
+    "Only verified HTTPS music.163.com; fixed allowlisted routes. Redirects refused.",
+    "No automatic system/app cookie store; each newly created QR challenge starts with an empty explicit cookie header.",
+    "QR key, Set-Cookie values, profile and bindings remain in memory. No credential logging or third-party QR service.",
+    "Minimum poll interval 3 seconds; challenge lifetime defaults 180 seconds; each HTTP operation uses a shared 25-second deadline with 100ms cancellation checks.",
+    "803 is not exposed as successful until the same response supplies a live, correct-domain/root-path MUSIC_U, account/profile IDs are positive and equal, and bindings succeeds with matching owner IDs where supplied.",
+    "Transport/parse/business errors, empty account/profile, no token, bad cookie scope, cancellation or timeout never return legacyJson.",
+    "Result contains original accepted Set-Cookie attributes for the UI bridge. The protocol core never edits the old managed account state or writes credential files."
+  ],
+  "legacy_json_fields": [
+    "callbackType=Login",
+    "code=200",
+    "account (actual API object)",
+    "profile (actual API object)",
+    "bindings (actual API array)"
+  ],
+  "synthetic_tests": {
+    "command": "cmd.exe /d /c analysis_auth\\test_qr_protocol.cmd",
+    "exit_code": 0,
+    "groups_passed": 9,
+    "covers": [
+      "800 expires then fresh key creation",
+      "801 awaiting scan",
+      "802 scanned awaiting phone confirmation",
+      "803 real cookie plus profile/account/bindings success",
+      "3-second throttling and local expiry",
+      "early and in-flight cancellation",
+      "missing/empty/expired/wrong-domain/scoped MUSIC_U rejection",
+      "HTTP redirect and business-code failure rejection",
+      "account/profile null or UID mismatch rejection",
+      "bindings failure or UID mismatch rejection",
+      "network timeout and malformed unikey rejection"
+    ]
+  },
+  "production_transport_smoke": {
+    "command": "cmd.exe /d /c analysis_auth\\qr_probe.cmd",
+    "exit_code": 0,
+    "summary": {
+      "key_created": true,
+      "official_qr_url": true,
+      "poll_code": 801,
+      "polled": true,
+      "login_claimed": false
+    },
+    "performed_at_utc": "2026-12-01T15:50:24.949890+00:00",
+    "credentials_output": false
+  },
+  "independent_anonymous_probe_file": "qr-endpoint-probe.json",
+  "sources": [
+    "https://raw.githubusercontent.com/NeteaseCloudMusicApiEnhanced/api-enhanced/main/module/login_qr_key.js",
+    "https://raw.githubusercontent.com/NeteaseCloudMusicApiEnhanced/api-enhanced/main/module/login_qr_check.js",
+    "https://raw.githubusercontent.com/NeteaseCloudMusicApiEnhanced/api-enhanced/main/module/login_qr_create.js",
+    "https://raw.githubusercontent.com/NeteaseCloudMusicApiEnhanced/api-enhanced/main/module/user_account.js",
+    "https://raw.githubusercontent.com/NeteaseCloudMusicApiEnhanced/api-enhanced/main/module/user_binding.js"
+  ],
+  "limitation": "A real user scan/phone confirmation and old UWP handler acceptance are still required; no account or existing cookie was used during implementation validation."
+}

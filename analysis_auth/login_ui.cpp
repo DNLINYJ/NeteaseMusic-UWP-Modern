@@ -1,0 +1,640 @@
+#include "login_ui.h"
+#include "qr_login.h"
+#include "../api_research/native/login_http.h"
+#include <winrt/Windows.Foundation.h>
+#include <winrt/Windows.Foundation.Collections.h>
+#include <winrt/Windows.UI.h>
+#include <winrt/Windows.UI.Xaml.h>
+#include <winrt/Windows.UI.Xaml.Automation.Peers.h>
+#include <winrt/Windows.UI.Xaml.Automation.Provider.h>
+#include <winrt/Windows.UI.Xaml.Controls.h>
+#include <winrt/Windows.UI.Xaml.Controls.Primitives.h>
+#include <winrt/Windows.UI.Xaml.Input.h>
+#include <winrt/Windows.UI.Xaml.Media.h>
+#include <winrt/Windows.UI.Xaml.Shapes.h>
+#include <atomic>
+#include <chrono>
+#include <memory>
+#include <string>
+#include <string_view>
+#include <vector>
+
+extern "C" __declspec(dllexport) std::atomic<std::uint64_t> NcmLoginUiCounters[8]{};
+
+namespace {
+using namespace winrt;
+using namespace Windows::Foundation;
+using namespace Windows::UI;
+using namespace Windows::UI::Xaml;
+using namespace Windows::UI::Xaml::Automation::Peers;
+using namespace Windows::UI::Xaml::Automation::Provider;
+using namespace Windows::UI::Xaml::Controls;
+using namespace Windows::UI::Xaml::Controls::Primitives;
+using namespace Windows::UI::Xaml::Input;
+using namespace Windows::UI::Xaml::Media;
+using namespace Windows::UI::Xaml::Shapes;
+
+constexpr int MaxTreeDepth = 64;
+constexpr wchar_t QrButtonName[] = L"NcmQrLoginButton";
+constexpr wchar_t SmsToggleName[] = L"NcmSmsToggleButton";
+constexpr wchar_t SmsRowName[] = L"NcmSmsInputRow";
+constexpr wchar_t SmsStatusName[] = L"NcmSmsStatusText";
+
+std::atomic<bool> g_hookInstalled{false};
+std::atomic<std::uint64_t> g_lastCheckTick{0};
+std::uint64_t g_lastFingerprint{0};
+int g_retriesLeft{0};
+
+FrameworkElement FindByName(DependencyObject const& root, std::wstring_view name, int depth = 0) {
+    if (!root || depth > MaxTreeDepth) return nullptr;
+    if (auto fe = root.try_as<FrameworkElement>(); fe && fe.Name() == name) return fe;
+    int count = VisualTreeHelper::GetChildrenCount(root);
+    for (int i = 0; i < count; ++i) {
+        if (auto found = FindByName(VisualTreeHelper::GetChild(root, i), name, depth + 1)) return found;
+    }
+    return nullptr;
+}
+
+TextBlock FindTextBlockExact(DependencyObject const& root, std::wstring_view exact, int depth = 0) {
+    if (!root || depth > MaxTreeDepth) return nullptr;
+    if (auto tb = root.try_as<TextBlock>(); tb && tb.Text() == exact) return tb;
+    int count = VisualTreeHelper::GetChildrenCount(root);
+    for (int i = 0; i < count; ++i) {
+        if (auto found = FindTextBlockExact(VisualTreeHelper::GetChild(root, i), exact, depth + 1)) return found;
+    }
+    return nullptr;
+}
+
+TextBox FindTextBoxByPlaceholder(DependencyObject const& root, std::wstring_view placeholder, int depth = 0) {
+    if (!root || depth > MaxTreeDepth) return nullptr;
+    if (auto tb = root.try_as<TextBox>(); tb && tb.PlaceholderText() == placeholder) return tb;
+    int count = VisualTreeHelper::GetChildrenCount(root);
+    for (int i = 0; i < count; ++i) {
+        if (auto found = FindTextBoxByPlaceholder(VisualTreeHelper::GetChild(root, i), placeholder, depth + 1))
+            return found;
+    }
+    return nullptr;
+}
+
+PasswordBox FindFirstPasswordBox(DependencyObject const& root, int depth = 0) {
+    if (!root || depth > MaxTreeDepth) return nullptr;
+    if (auto pb = root.try_as<PasswordBox>()) return pb;
+    int count = VisualTreeHelper::GetChildrenCount(root);
+    for (int i = 0; i < count; ++i) {
+        if (auto found = FindFirstPasswordBox(VisualTreeHelper::GetChild(root, i), depth + 1)) return found;
+    }
+    return nullptr;
+}
+
+bool ButtonHasLabel(ButtonBase const& btn, std::wstring_view label) {
+    if (!btn) return false;
+    try {
+        if (auto content = btn.Content()) {
+            auto text = unbox_value_or<hstring>(content, L"");
+            if (text == label) return true;
+        }
+    } catch (...) {}
+    return FindTextBlockExact(btn, label, 0) != nullptr;
+}
+
+ButtonBase FindButtonByLabel(DependencyObject const& root, std::wstring_view label, int depth = 0) {
+    if (!root || depth > MaxTreeDepth) return nullptr;
+    if (auto btn = root.try_as<ButtonBase>(); btn && ButtonHasLabel(btn, label)) return btn;
+    int count = VisualTreeHelper::GetChildrenCount(root);
+    for (int i = 0; i < count; ++i) {
+        if (auto found = FindButtonByLabel(VisualTreeHelper::GetChild(root, i), label, depth + 1)) return found;
+    }
+    return nullptr;
+}
+
+template <typename T> T TryAppResource(wchar_t const* key) {
+    try {
+        auto res = Application::Current().Resources();
+        auto boxed = box_value(hstring(key));
+        if (res.HasKey(boxed)) return res.Lookup(boxed).try_as<T>();
+    } catch (...) {}
+    return nullptr;
+}
+
+bool InvokeButton(ButtonBase const& btn) noexcept {
+    if (!btn) return false;
+    try {
+        if (auto peer = FrameworkElementAutomationPeer::CreatePeerForElement(btn)) {
+            if (auto inv = peer.GetPattern(PatternInterface::Invoke).try_as<IInvokeProvider>()) {
+                inv.Invoke();
+                return true;
+            }
+        }
+    } catch (...) {}
+    return false;
+}
+
+// Build a crisp 18x18 resolution-independent QR icon (3 finder squares + data modules).
+UIElement BuildQrIconElement(Brush const& brush) {
+    Grid g;
+    g.Width(18);
+    g.Height(18);
+    g.HorizontalAlignment(HorizontalAlignment::Center);
+    g.VerticalAlignment(VerticalAlignment::Center);
+    for (int i = 0; i < 9; ++i) {
+        ColumnDefinition c;
+        c.Width(GridLength{2, GridUnitType::Pixel});
+        g.ColumnDefinitions().Append(c);
+        RowDefinition r;
+        r.Height(GridLength{2, GridUnitType::Pixel});
+        g.RowDefinitions().Append(r);
+    }
+    auto addCell = [&](int r, int c, int rs = 1, int cs = 1) {
+        Rectangle rect;
+        rect.Fill(brush);
+        Grid::SetRow(rect, r);
+        Grid::SetColumn(rect, c);
+        if (rs > 1) Grid::SetRowSpan(rect, rs);
+        if (cs > 1) Grid::SetColumnSpan(rect, cs);
+        g.Children().Append(rect);
+    };
+    auto addFinder = [&](int top, int left) {
+        addCell(top, left, 1, 3);
+        addCell(top + 2, left, 1, 3);
+        addCell(top + 1, left, 1, 1);
+        addCell(top + 1, left + 2, 1, 1);
+    };
+    addFinder(0, 0);
+    addFinder(0, 6);
+    addFinder(6, 0);
+    // Data dots in center & bottom-right
+    addCell(4, 0);
+    addCell(4, 2);
+    addCell(4, 4);
+    addCell(4, 6);
+    addCell(4, 8);
+    addCell(0, 4);
+    addCell(2, 4);
+    addCell(6, 4);
+    addCell(8, 4);
+    addCell(6, 6);
+    addCell(6, 8);
+    addCell(7, 7);
+    addCell(8, 6);
+    addCell(8, 8);
+    return g;
+}
+
+Button BuildQrLoginButton(ButtonBase const& msBtn, ButtonBase const& qqBtn) {
+    Brush labelBrush = TryAppResource<Brush>(L"NMTertiaryForegroundThemeBrush");
+    if (!labelBrush) labelBrush = SolidColorBrush(ColorHelper::FromArgb(255, 102, 102, 102));
+    Brush borderBrush = TryAppResource<Brush>(L"NMSecondaryDividerThemeBrush");
+    if (!borderBrush) borderBrush = SolidColorBrush(ColorHelper::FromArgb(255, 204, 204, 204));
+    Brush iconBrush = TryAppResource<Brush>(L"NMHighlightThemeBrush");
+    if (!iconBrush) iconBrush = SolidColorBrush(ColorHelper::FromArgb(255, 198, 47, 47));
+
+    double fontSize = 12.0;
+    if (auto qqText = FindTextBlockExact(qqBtn, L"QQ")) {
+        if (qqText.FontSize() > 0) fontSize = qqText.FontSize();
+        if (auto fg = qqText.Foreground()) labelBrush = fg;
+    }
+
+    Border circle;
+    circle.Width(40);
+    circle.Height(40);
+    circle.CornerRadius(CornerRadius{20, 20, 20, 20});
+    circle.BorderThickness(Thickness{1, 1, 1, 1});
+    circle.BorderBrush(borderBrush);
+    circle.Background(SolidColorBrush(Colors::Transparent()));
+    circle.HorizontalAlignment(HorizontalAlignment::Center);
+    circle.Child(BuildQrIconElement(iconBrush));
+
+    TextBlock caption;
+    caption.Text(L"扫码登录");
+    caption.FontSize(fontSize);
+    caption.Foreground(labelBrush);
+    caption.HorizontalAlignment(HorizontalAlignment::Center);
+    caption.Margin(Thickness{0, 6, 0, 0});
+
+    StackPanel stack;
+    stack.Orientation(Orientation::Vertical);
+    stack.HorizontalAlignment(HorizontalAlignment::Center);
+    stack.Children().Append(circle);
+    stack.Children().Append(caption);
+
+    Button qrBtn;
+    qrBtn.Name(QrButtonName);
+    qrBtn.Content(stack);
+    qrBtn.Background(SolidColorBrush(Colors::Transparent()));
+    qrBtn.BorderThickness(Thickness{0, 0, 0, 0});
+    qrBtn.Padding(Thickness{4, 2, 4, 2});
+    qrBtn.HorizontalAlignment(msBtn.HorizontalAlignment());
+    qrBtn.VerticalAlignment(msBtn.VerticalAlignment());
+    qrBtn.Margin(msBtn.Margin());
+    if (msBtn.MinWidth() > 0) qrBtn.MinWidth(msBtn.MinWidth());
+
+    auto weakQq = make_weak(qqBtn);
+    qrBtn.Click([weakQq](auto const&, auto const&) noexcept {
+        try {
+            if (auto liveQq = weakQq.get()) {
+                NcmLoginUiCounters[3].fetch_add(1, std::memory_order_relaxed);
+                NcmRequestAutoQrLogin();
+                InvokeButton(liveQq);
+            }
+        } catch (...) {
+            NcmLoginUiCounters[7].fetch_add(1, std::memory_order_relaxed);
+        }
+    });
+    return qrBtn;
+}
+
+void CustomizeOthersLoginPanel(DependencyObject const& root) {
+    ButtonBase msBtn = FindButtonByLabel(root, L"微软");
+    if (!msBtn) msBtn = FindButtonByLabel(root, L"微软帐号");
+    if (!msBtn) return;
+
+    if (msBtn.Visibility() != Visibility::Collapsed || msBtn.IsEnabled()) {
+        msBtn.Visibility(Visibility::Collapsed);
+        msBtn.IsEnabled(false);
+        msBtn.IsHitTestVisible(false);
+        NcmLoginUiCounters[1].fetch_add(1, std::memory_order_relaxed);
+    }
+
+    // Walk up to find the ancestor containing the sibling QQ button.
+    DependencyObject panelRoot = msBtn;
+    ButtonBase qqBtn{nullptr};
+    for (int up = 0; panelRoot && up < 8; ++up) {
+        panelRoot = VisualTreeHelper::GetParent(panelRoot);
+        if (!panelRoot) break;
+        qqBtn = FindButtonByLabel(panelRoot, L"QQ");
+        if (qqBtn) break;
+    }
+    if (!panelRoot || !qqBtn) return;
+    if (FindByName(panelRoot, QrButtonName)) return;
+
+    auto parent = VisualTreeHelper::GetParent(msBtn);
+    if (!parent) return;
+
+    auto qrBtn = BuildQrLoginButton(msBtn, qqBtn);
+    if (auto grid = parent.try_as<Grid>()) {
+        Grid::SetRow(qrBtn, Grid::GetRow(msBtn));
+        Grid::SetColumn(qrBtn, Grid::GetColumn(msBtn));
+        Grid::SetRowSpan(qrBtn, Grid::GetRowSpan(msBtn));
+        Grid::SetColumnSpan(qrBtn, Grid::GetColumnSpan(msBtn));
+        grid.Children().Append(qrBtn);
+        NcmLoginUiCounters[2].fetch_add(1, std::memory_order_relaxed);
+    } else if (auto sp = parent.try_as<StackPanel>()) {
+        uint32_t idx{};
+        if (sp.Children().IndexOf(msBtn, idx)) {
+            sp.Children().InsertAt(idx + 1, qrBtn);
+        } else {
+            sp.Children().Append(qrBtn);
+        }
+        NcmLoginUiCounters[2].fetch_add(1, std::memory_order_relaxed);
+    }
+}
+
+struct SmsUiState {
+    weak_ref<TextBox> phoneBox;
+    weak_ref<PasswordBox> passwordBox;
+    weak_ref<Grid> smsRow;
+    weak_ref<TextBox> smsCodeBox;
+    weak_ref<Button> sendBtn;
+    weak_ref<Button> toggleBtn;
+    weak_ref<TextBlock> statusText;
+    bool smsMode{false};
+    std::atomic<bool> unloaded{false};
+    std::atomic<std::uint64_t> sendGen{0};
+    event_token phoneChangedToken{};
+};
+
+void SyncSmsCodeToPasswordBox(std::shared_ptr<SmsUiState> const& st) noexcept {
+    try {
+        if (!st || !st->smsMode) return;
+        auto phoneBox = st->phoneBox.get();
+        auto pwdBox = st->passwordBox.get();
+        auto smsBox = st->smsCodeBox.get();
+        if (!phoneBox || !pwdBox || !smsBox) return;
+        std::wstring codeDigits;
+        for (wchar_t c : std::wstring(smsBox.Text())) {
+            if (c >= L'0' && c <= L'9') codeDigits.push_back(c);
+        }
+        if (codeDigits.size() >= 4) {
+            ncm::SetPendingSmsLogin(std::wstring(phoneBox.Text()), codeDigits);
+            if (pwdBox.Password() != L"000000") pwdBox.Password(L"000000");
+        } else {
+            ncm::ClearPendingSmsLogin();
+            if (!pwdBox.Password().empty()) pwdBox.Password(L"");
+        }
+    } catch (...) {}
+}
+
+fire_and_forget SendSmsAndCountdown(std::shared_ptr<SmsUiState> st, std::uint64_t gen, std::wstring phone) {
+    apartment_context ui;
+    co_await resume_background();
+    auto result = ncm::SendSmsCaptchaSync(phone, L"86");
+    co_await ui;
+    if (st->unloaded.load() || st->sendGen.load() != gen) co_return;
+    if (auto status = st->statusText.get()) {
+        status.Text(hstring(result.message));
+        const bool ok = result.httpStatus >= 200 && result.httpStatus < 300 && result.bizCode == 200;
+        status.Foreground(
+            SolidColorBrush(ok ? ColorHelper::FromArgb(255, 46, 139, 87) : ColorHelper::FromArgb(255, 198, 47, 47)));
+        status.Visibility(Visibility::Visible);
+    }
+    if (result.httpStatus >= 200 && result.httpStatus < 300 && result.bizCode == 200) {
+        for (int sec = 60; sec > 0; --sec) {
+            if (st->unloaded.load() || st->sendGen.load() != gen) co_return;
+            if (auto btn = st->sendBtn.get()) {
+                btn.Content(box_value(hstring(std::to_wstring(sec) + L"s后重发")));
+            }
+            co_await resume_after(std::chrono::seconds(1));
+            co_await ui;
+        }
+    }
+    if (st->unloaded.load() || st->sendGen.load() != gen) co_return;
+    if (auto btn = st->sendBtn.get()) {
+        btn.Content(box_value(L"获取验证码"));
+        btn.IsEnabled(true);
+    }
+}
+
+void CustomizePhoneLoginView(DependencyObject const& root) {
+    // Only attach on PhoneLoginView (has "重设密码", "请输入手机号", PasswordBox; NOT PhoneRegistView).
+    if (FindByName(root, SmsToggleName)) return;
+    auto resetLabel = FindTextBlockExact(root, L"重设密码");
+    if (!resetLabel) return;
+    auto phoneBox = FindTextBoxByPlaceholder(root, L"请输入手机号");
+    auto pwdBox = FindFirstPasswordBox(root);
+    if (!phoneBox || !pwdBox) return;
+    if (FindTextBoxByPlaceholder(root, L"设置登录密码，不少于6位")) return;
+
+    auto pwdParent = VisualTreeHelper::GetParent(pwdBox);
+    if (!pwdParent) return;
+
+    // Locate the container holding the "重设密码" button/text so we can place our toggle beside it cleanly.
+    DependencyObject resetElem = resetLabel;
+    for (int up = 0; resetElem && up < 6; ++up) {
+        if (resetElem.try_as<ButtonBase>()) break;
+        auto p = VisualTreeHelper::GetParent(resetElem);
+        if (!p) break;
+        resetElem = p;
+    }
+    auto resetHost = VisualTreeHelper::GetParent(resetElem);
+    auto resetFe = resetElem.try_as<FrameworkElement>();
+    if (!resetHost || !resetFe) return;
+
+    auto st = std::make_shared<SmsUiState>();
+    st->phoneBox = make_weak(phoneBox);
+    st->passwordBox = make_weak(pwdBox);
+
+    // Build SMS verification row (same cell/slot as PasswordBox).
+    Grid smsRow;
+    smsRow.Name(SmsRowName);
+    smsRow.Visibility(Visibility::Collapsed);
+    smsRow.Margin(pwdBox.Margin());
+    smsRow.HorizontalAlignment(pwdBox.HorizontalAlignment());
+    smsRow.VerticalAlignment(pwdBox.VerticalAlignment());
+    if (pwdBox.Width() > 0 && !std::isnan(pwdBox.Width())) smsRow.Width(pwdBox.Width());
+    if (pwdBox.MaxWidth() > 0 && !std::isnan(pwdBox.MaxWidth())) smsRow.MaxWidth(pwdBox.MaxWidth());
+    ColumnDefinition colInput;
+    colInput.Width(GridLength{1, GridUnitType::Star});
+    ColumnDefinition colBtn;
+    colBtn.Width(GridLength{1, GridUnitType::Auto});
+    smsRow.ColumnDefinitions().Append(colInput);
+    smsRow.ColumnDefinitions().Append(colBtn);
+
+    TextBox smsBox;
+    smsBox.PlaceholderText(L"请输入短信验证码");
+    smsBox.MaxLength(8);
+    smsBox.VerticalAlignment(VerticalAlignment::Stretch);
+    InputScope scope;
+    InputScopeName scopeName;
+    scopeName.NameValue(InputScopeNameValue::Number);
+    scope.Names().Append(scopeName);
+    smsBox.InputScope(scope);
+    Grid::SetColumn(smsBox, 0);
+
+    Button sendBtn;
+    sendBtn.Content(box_value(L"获取验证码"));
+    sendBtn.Margin(Thickness{8, 0, 0, 0});
+    sendBtn.MinWidth(96);
+    sendBtn.VerticalAlignment(VerticalAlignment::Stretch);
+    Grid::SetColumn(sendBtn, 1);
+
+    smsRow.Children().Append(smsBox);
+    smsRow.Children().Append(sendBtn);
+
+    TextBlock statusText;
+    statusText.Name(SmsStatusName);
+    statusText.Visibility(Visibility::Collapsed);
+    statusText.FontSize(12.0);
+    statusText.TextWrapping(TextWrapping::Wrap);
+    statusText.Margin(Thickness{0, 4, 0, 4});
+
+    // Insert smsRow right beside PasswordBox.
+    bool insertedRow = false;
+    if (auto grid = pwdParent.try_as<Grid>()) {
+        Grid::SetRow(smsRow, Grid::GetRow(pwdBox));
+        Grid::SetColumn(smsRow, Grid::GetColumn(pwdBox));
+        Grid::SetRowSpan(smsRow, Grid::GetRowSpan(pwdBox));
+        Grid::SetColumnSpan(smsRow, Grid::GetColumnSpan(pwdBox));
+        grid.Children().Append(smsRow);
+        insertedRow = true;
+    } else if (auto sp = pwdParent.try_as<StackPanel>()) {
+        uint32_t idx{};
+        if (sp.Children().IndexOf(pwdBox, idx)) {
+            sp.Children().InsertAt(idx + 1, smsRow);
+            sp.Children().InsertAt(idx + 2, statusText);
+            insertedRow = true;
+        }
+    }
+    if (!insertedRow) return;
+
+    // Build toggle button placed opposite or next to "重设密码".
+    Button toggleBtn;
+    toggleBtn.Name(SmsToggleName);
+    toggleBtn.Content(box_value(L"短信验证码登录"));
+    toggleBtn.Background(SolidColorBrush(Colors::Transparent()));
+    toggleBtn.BorderThickness(Thickness{0, 0, 0, 0});
+    toggleBtn.Padding(Thickness{4, 2, 4, 2});
+    toggleBtn.FontSize(resetLabel.FontSize() > 0 ? resetLabel.FontSize() : 13.0);
+    if (auto fg = resetLabel.Foreground()) toggleBtn.Foreground(fg);
+    toggleBtn.Margin(resetFe.Margin());
+    toggleBtn.VerticalAlignment(resetFe.VerticalAlignment());
+
+    bool insertedToggle = false;
+    if (auto grid = resetHost.try_as<Grid>()) {
+        Grid::SetRow(toggleBtn, Grid::GetRow(resetFe));
+        Grid::SetColumn(toggleBtn, Grid::GetColumn(resetFe));
+        toggleBtn.HorizontalAlignment(resetFe.HorizontalAlignment() == HorizontalAlignment::Right
+                                          ? HorizontalAlignment::Left
+                                          : HorizontalAlignment::Right);
+        grid.Children().Append(toggleBtn);
+        // If statusText wasn't added in StackPanel above, place it cleanly in this Grid/row below if possible.
+        if (!statusText.Parent()) {
+            Grid::SetRow(statusText, Grid::GetRow(pwdBox));
+            Grid::SetColumn(statusText, Grid::GetColumn(pwdBox));
+            statusText.VerticalAlignment(VerticalAlignment::Bottom);
+            statusText.Margin(Thickness{0, 0, 0, -18});
+            if (auto pwdGrid = pwdParent.try_as<Grid>()) pwdGrid.Children().Append(statusText);
+        }
+        insertedToggle = true;
+    } else if (auto sp = resetHost.try_as<StackPanel>()) {
+        uint32_t idx{};
+        if (sp.Children().IndexOf(resetFe, idx)) {
+            if (sp.Orientation() == Orientation::Horizontal) {
+                toggleBtn.Margin(Thickness{12, resetFe.Margin().Top, 0, resetFe.Margin().Bottom});
+            }
+            sp.Children().InsertAt(idx + 1, toggleBtn);
+            if (!statusText.Parent()) sp.Children().InsertAt(idx + 2, statusText);
+            insertedToggle = true;
+        }
+    }
+    if (!insertedToggle) return;
+
+    st->smsRow = make_weak(smsRow);
+    st->smsCodeBox = make_weak(smsBox);
+    st->sendBtn = make_weak(sendBtn);
+    st->toggleBtn = make_weak(toggleBtn);
+    st->statusText = make_weak(statusText);
+
+    std::weak_ptr<SmsUiState> weak = st;
+    toggleBtn.Click([weak](auto const&, auto const&) noexcept {
+        auto live = weak.lock();
+        if (!live) return;
+        try {
+            live->smsMode = !live->smsMode;
+            NcmLoginUiCounters[5].fetch_add(1, std::memory_order_relaxed);
+            ncm::ClearPendingSmsLogin();
+            if (auto pwd = live->passwordBox.get()) {
+                pwd.Password(L"");
+                pwd.Visibility(live->smsMode ? Visibility::Collapsed : Visibility::Visible);
+            }
+            if (auto row = live->smsRow.get()) {
+                row.Visibility(live->smsMode ? Visibility::Visible : Visibility::Collapsed);
+            }
+            if (auto box = live->smsCodeBox.get()) {
+                box.Text(L"");
+            }
+            if (auto status = live->statusText.get()) {
+                status.Visibility(Visibility::Collapsed);
+                status.Text(L"");
+            }
+            if (auto btn = live->toggleBtn.get()) {
+                btn.Content(box_value(live->smsMode ? L"改用密码登录" : L"短信验证码登录"));
+            }
+        } catch (...) {
+            NcmLoginUiCounters[7].fetch_add(1, std::memory_order_relaxed);
+        }
+    });
+
+    smsBox.TextChanged([weak](auto const&, auto const&) noexcept {
+        if (auto live = weak.lock()) SyncSmsCodeToPasswordBox(live);
+    });
+
+    st->phoneChangedToken = phoneBox.TextChanged([weak](auto const&, auto const&) noexcept {
+        if (auto live = weak.lock()) SyncSmsCodeToPasswordBox(live);
+    });
+
+    sendBtn.Click([weak](auto const&, auto const&) noexcept {
+        auto live = weak.lock();
+        if (!live) return;
+        try {
+            auto phoneBox = live->phoneBox.get();
+            auto sendBtn = live->sendBtn.get();
+            if (!phoneBox || !sendBtn) return;
+            auto phone = std::wstring(phoneBox.Text());
+            NcmLoginUiCounters[6].fetch_add(1, std::memory_order_relaxed);
+            sendBtn.IsEnabled(false);
+            sendBtn.Content(box_value(L"发送中…"));
+            auto gen = live->sendGen.fetch_add(1, std::memory_order_relaxed) + 1;
+            SendSmsAndCountdown(live, gen, std::move(phone));
+        } catch (...) {
+            NcmLoginUiCounters[7].fetch_add(1, std::memory_order_relaxed);
+        }
+    });
+
+    toggleBtn.Unloaded([weak](auto const&, auto const&) noexcept {
+        auto live = weak.lock();
+        if (!live) return;
+        live->unloaded.store(true, std::memory_order_release);
+        live->sendGen.fetch_add(1, std::memory_order_relaxed);
+        ncm::ClearPendingSmsLogin();
+        try {
+            if (auto pb = live->phoneBox.get()) pb.TextChanged(live->phoneChangedToken);
+        } catch (...) {}
+    });
+
+    NcmLoginUiCounters[4].fetch_add(1, std::memory_order_relaxed);
+}
+
+void HashShallowFrames(DependencyObject const& root, std::uint64_t& fp, int depth = 0) {
+    if (!root || depth > 8) return;
+    if (auto frame = root.try_as<Frame>(); frame && frame.Content()) {
+        fp ^= reinterpret_cast<std::uintptr_t>(winrt::get_unknown(frame.Content())) * (depth + 17ULL);
+    }
+    int count = VisualTreeHelper::GetChildrenCount(root);
+    for (int i = 0; i < count; ++i) {
+        HashShallowFrames(VisualTreeHelper::GetChild(root, i), fp, depth + 1);
+    }
+}
+
+void ScanLoginViews() noexcept {
+    try {
+        auto win = Window::Current();
+        if (!win) return;
+        std::vector<DependencyObject> roots;
+        std::uint64_t fp = 0;
+        try {
+            for (auto const& popup : VisualTreeHelper::GetOpenPopups(win)) {
+                if (popup && popup.Child()) {
+                    auto child = popup.Child();
+                    fp ^= reinterpret_cast<std::uintptr_t>(winrt::get_unknown(child)) + 0x9e3779b97f4a7c15ULL;
+                    HashShallowFrames(child, fp, 0);
+                    roots.push_back(std::move(child));
+                }
+            }
+        } catch (...) {}
+        if (auto content = win.Content()) {
+            fp ^= reinterpret_cast<std::uintptr_t>(winrt::get_unknown(content));
+            HashShallowFrames(content, fp, 0);
+            roots.push_back(std::move(content));
+        }
+        if (fp != g_lastFingerprint) {
+            g_lastFingerprint = fp;
+            g_retriesLeft = 4;
+        } else if (g_retriesLeft <= 0) {
+            return;
+        } else {
+            --g_retriesLeft;
+        }
+        NcmLoginUiCounters[0].fetch_add(1, std::memory_order_relaxed);
+        for (auto const& root : roots) {
+            CustomizeOthersLoginPanel(root);
+            CustomizePhoneLoginView(root);
+        }
+    } catch (...) {
+        NcmLoginUiCounters[7].fetch_add(1, std::memory_order_relaxed);
+    }
+}
+} // namespace
+
+namespace ncm {
+void TryEnsureLoginUiHooked() noexcept {
+    if (g_hookInstalled.load(std::memory_order_acquire)) return;
+    try {
+        auto win = Window::Current();
+        if (!win) return;
+        auto content = win.Content().try_as<FrameworkElement>();
+        if (!content) return;
+        bool expected = false;
+        if (!g_hookInstalled.compare_exchange_strong(expected, true, std::memory_order_acq_rel)) return;
+        content.LayoutUpdated([](auto const&, auto const&) noexcept {
+            auto now = GetTickCount64();
+            auto prev = g_lastCheckTick.load(std::memory_order_relaxed);
+            if (now - prev < 180) return;
+            g_lastCheckTick.store(now, std::memory_order_relaxed);
+            ScanLoginViews();
+        });
+        ScanLoginViews();
+    } catch (...) {
+        NcmLoginUiCounters[7].fetch_add(1, std::memory_order_relaxed);
+    }
+}
+} // namespace ncm

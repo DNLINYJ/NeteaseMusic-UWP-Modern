@@ -1,0 +1,50 @@
+# Build & packaging outputs
+build/
+dist/
+native-build/
+*-build/
+*-test-build/
+qr-cleanup-test/
+
+# Extracted baseline package & third-party binaries
+baseline-x64/
+
+# Compiled binaries, intermediates, certificates & packages
+*.appx
+*.appxbundle
+*.cer
+*.pfx
+*.key
+*.pem
+*.exe
+*.dll
+*.lib
+*.exp
+*.obj
+*.pdb
+*.ilk
+*.winmd
+*.pri
+*.ppm
+
+# IDA databases & temporary unpacked files
+*.i64
+*.id0
+*.id1
+*.id2
+*.nam
+*.til
+
+# Python & linter caches
+__pycache__/
+*.py[cod]
+.ruff_cache/
+
+# Logs, runtime diagnostics & generated probe dumps
+*.log
+runtime-*.json
+runtime-*.json.tmp
+*playlist_3006.json
+*privilege_3006.json
+live-queue-*.json
+xrefs.json

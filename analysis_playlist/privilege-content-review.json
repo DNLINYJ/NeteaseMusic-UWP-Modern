@@ -1,0 +1,40 @@
+{
+  "reviewed_at_utc": "2026-12-01T16:00:24.873066+00:00",
+  "files": {
+    "api_research/native/privilege_content.cpp": "8a2a7cc74aa44d6fded6d7ca7825eee8193fe07b67dbeea36f5502d9ba80eda5",
+    "api_research/native/privilege_content.h": "8b5964f0ffecb7b9d0b920a687f200742b8a14501b7e8414aa06ca06b270b722",
+    "api_research/native/refresh_hook.cpp": "87f2a738bba751415ded03a696828eb07f82dd1d876e46e802aa8ba02dd118cb"
+  },
+  "result": "No remaining confirmed blocker in reviewed privilege proxy after fixes. Runtime integration still requires root acceptance.",
+  "correctness_checked": [
+    "IHttpContent ABI method return types and IClosable implemented; get_strong retains coroutine owner across awaits.",
+    "Only exact IHttpResponseMessage slot6 and fixed HTTPS music.163.com /eapi/playlist/privilege route eligible. OriginalRequest must be HttpBufferContent; sent stream content left untouched.",
+    "Original request EAPI signed route/digest verified; explicit request cookies used.",
+    "Original data entries have priority; missing rights obtained as real song/detail privilege objects in batches of400, no synthesized pl/fee/st.",
+    "Incomplete trackIds/permissions, business/API failure and exceptions fail rather than return a silently partial success.",
+    "Original encrypted/plain mode preserved; current live e_r=true response has HTTP outer gzip and AES inner JSON.",
+    "Header owner is a private copy; rewritten payload omits obsolete Content-Length/Encoding/MD5/Range and TryComputeLength returns false.",
+    "Epoch rechecked after final async awaits. Current packaged token mismatch and shared BeginLogin old-token block reject stale identity responses."
+  ],
+  "review_findings_fixed": [
+    "Final await could deliver data after epoch changed: fixed by CheckActive after await.",
+    "All song metadata present but privileges missing prevented needed requests: fixed by missing-privilege-specific batch list.",
+    "Original content header collection was mutated: fixed by private header owner.",
+    "Response getter could first occur after new login starts: mitigated by matching authoritative packaged token and shared refresh old-identity login block."
+  ],
+  "independent_regression_tests": {
+    "command": "cmd.exe /d /c analysis_playlist\\test_privilege_review.cmd",
+    "exit_code": 0,
+    "passed": 2,
+    "cases": [
+      "complete-tracks-missing-permissions",
+      "epoch-change-during-final-read"
+    ]
+  },
+  "other_evidence": [
+    "analysis_playlist/privilege-wire-audit.json",
+    "api_research/native/native_privilege_3006.json"
+  ],
+  "source_files_modified_by_reviewer": false,
+  "original_user_account_or_cookie_read_by_reviewer": false
+}

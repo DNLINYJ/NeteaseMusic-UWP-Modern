@@ -1,0 +1,14 @@
+{
+  "tested_on": "2026-12-01",
+  "endpoint": "https://music.163.com/api/v3/playlist/detail",
+  "request": {
+    "id": 2064374432,
+    "n": 100000,
+    "s": 0
+  },
+  "http": 200,
+  "code": 200,
+  "trackCount": 9214,
+  "trackIds": 9214,
+  "tracks": 10
+}

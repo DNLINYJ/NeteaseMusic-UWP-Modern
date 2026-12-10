@@ -1,0 +1,211 @@
+{
+  "retrievedAtUtc": "2026-12-03T14:39:53.201763+00:00",
+  "source": "https://developer.music.163.com/api/openplatform/developer/api/doc/category",
+  "code": 200,
+  "documentsWithContent": 370,
+  "commentDocuments": [
+    {
+      "id": "4d1bd372f8b444ddb6bbde7197bea19f",
+      "title": "新功能发布记录",
+      "routes": [
+        "/openapi/dj/program/news/fall/list",
+        "/openapi/dj/program/song/list",
+        "/openapi/djradio/play/progress/record/list",
+        "/openapi/music/banner/get",
+        "/openapi/music/basic/album/paid/get/v2",
+        "/openapi/music/basic/album/play/record/list",
+        "/openapi/music/basic/album/song/list/get/v2",
+        "/openapi/music/basic/album/sub",
+        "/openapi/music/basic/album/subed/get/v2",
+        "/openapi/music/basic/album/unsub",
+        "/openapi/music/basic/artist/detail/get/v2",
+        "/openapi/music/basic/artist/zone/get/by/tab",
+        "/openapi/music/basic/artist/zone/tab/list",
+        "/openapi/music/basic/batch/song/playurl/get",
+        "/openapi/music/basic/complex/search",
+        "/openapi/music/basic/custom/page/list",
+        "/openapi/music/basic/dolby/list/get/v3",
+        "/openapi/music/basic/httpdns/d",
+        "/openapi/music/basic/link/page/rcmd/resource/show",
+        "/openapi/music/basic/mix/recent/get",
+        "/openapi/music/basic/mv/detail/get/v2",
+        "/openapi/music/basic/play/data/record",
+        "/openapi/music/basic/playlist/detail/get/v2",
+        "/openapi/music/basic/playlist/detail/list",
+        "/openapi/music/basic/playlist/oftag/get/v2",
+        "/openapi/music/basic/playlist/play/record/list",
+        "/openapi/music/basic/playlist/radar/get",
+        "/openapi/music/basic/playlist/song/batch/like",
+        "/openapi/music/basic/playlist/song/like/v2",
+        "/openapi/music/basic/playlist/song/list/get/v3",
+        "/openapi/music/basic/playlist/song/list/get/v4",
+        "/openapi/music/basic/playlist/song/list/get/v5",
+        "/openapi/music/basic/private/cloud/song/list/get",
+        "/openapi/music/basic/private/fm/roaming/category",
+        "/openapi/music/basic/private/fm/roaming/song/list",
+        "/openapi/music/basic/query/song/record/get",
+        "/openapi/music/basic/recommend/daily/mix",
+        "/openapi/music/basic/recommend/more/song",
+        "/openapi/music/basic/recommend/playlist/get",
+        "/openapi/music/basic/recommend/style/songlist/get",
+        "/openapi/music/basic/scene/radio/get",
+        "/openapi/music/basic/scene/radio/tags/get",
+        "/openapi/music/basic/search/charts/list/get",
+        "/openapi/music/basic/search/mv/get/v1",
+        "/openapi/music/basic/search/song/get/v3",
+        "/openapi/music/basic/song/aidj/chat/rcmd",
+        "/openapi/music/basic/song/bpm/get",
+        "/openapi/music/basic/song/daily/style/get",
+        "/openapi/music/basic/song/detail/get/v2",
+        "/openapi/music/basic/song/download/count/get",
+        "/openapi/music/basic/song/freely/sing/detail",
+        "/openapi/music/basic/song/freely/sing/get",
+        "/openapi/music/basic/song/list/get/v2",
+        "/openapi/music/basic/song/listen/type/get",
+        "/openapi/music/basic/song/lyric/get/v2",
+        "/openapi/music/basic/song/lyric/word/by/word/get",
+        "/openapi/music/basic/song/music/quality/sound/get",
+        "/openapi/music/basic/song/music/quality/sound/sp/get",
+        "/openapi/music/basic/song/paid/get",
+        "/openapi/music/basic/song/play/intelligence/get",
+        "/openapi/music/basic/song/play/record/list",
+        "/openapi/music/basic/song/playurl/get/v2",
+        "/openapi/music/basic/song/quality/interests/get",
+        "/openapi/music/basic/song/quality/interests/start",
+        "/openapi/music/basic/sound/effect/list",
+        "/openapi/music/basic/user/id/info",
+        "/openapi/music/basic/voice/assistant/multi/search",
+        "/openapi/music/basic/yida/hifi/module/get",
+        "/openapi/music/basic/yida/page/get",
+        "/openapi/music/common/recently/heard/get",
+        "/openapi/music/heart/beat/widget/get",
+        "/openapi/music/interest/trial/card/get",
+        "/openapi/music/interest/trial/card/obtained",
+        "/openapi/music/multi/reconnect/play/info/get",
+        "/openapi/music/multi/reconnect/play/report",
+        "/openapi/music/resource/short/url/get",
+        "/openapi/music/song/simulation/get",
+        "/openapi/podcast/block/content/list",
+        "/openapi/podcast/block/list",
+        "/openapi/podcast/block/module/content",
+        "/openapi/podcast/fallspage/my/collect",
+        "/openapi/podcast/fallspage/my/page/list",
+        "/openapi/podcast/my/created/voicelist",
+        "/openapi/podcast/my/recent/update/voice/list",
+        "/openapi/podcast/ranklist/charts/get",
+        "/openapi/podcast/ranklist/square/ranklist/get",
+        "/openapi/podcast/ranklist/voice/charts/get",
+        "/openapi/podcast/scene/fm/private/podcast/voices",
+        "/openapi/podcast/scene/fm/voice/list",
+        "/openapi/podcast/song/block",
+        "/openapi/radio/gold/sentences/query",
+        "/openapi/search/multi/terminal/program",
+        "/openapi/search/multi/terminal/voicelist",
+        "/openapi/v1/resource/comments/add",
+        "/openapi/v1/resource/comments/reply",
+        "/openapi/voice/category/rcmd/program",
+        "/openapi/voice/fall/list",
+        "/openapi/voice/get/voicelist",
+        "/openapi/voice/list",
+        "/openapi/voice/play/record/list",
+        "/openapi/voicebook/play/progress/record/list",
+        "/openapi/voicelist/bought/list"
+      ]
+    },
+    {
+      "id": "c7ab2954a5a04fdd86d01c88d811786c",
+      "title": "获取歌曲热门评论",
+      "routes": [
+        "/openapi/music/comment/get-best-comments-by-song",
+        "http://openapi.music.163.com/openapi/music/comment/get-best-comments-by-song"
+      ]
+    },
+    {
+      "id": "1852858fcd544c85aa66d6f831b0e78c",
+      "title": "乐评日历(新版)",
+      "routes": [
+        "/openapi/music/basic/comment/calendar/get",
+        "http://openapi.music.163.com/openapi/music/heart/beat/widget/get"
+      ]
+    },
+    {
+      "id": "316674cf38ad438ca624d7730a4d3150",
+      "title": "评论",
+      "routes": []
+    },
+    {
+      "id": "1af0762ed8664d8e9da63cb980f0d986",
+      "title": "前端 SDK",
+      "routes": [
+        "http://openapi.music.163.com/openapi/music/basic/comments/get/v2",
+        "https://openapi.music.163.com/openapi/music/search/"
+      ]
+    },
+    {
+      "id": "2bafceccb1bc4b7b9fdf34e0a5efa316",
+      "title": "歌曲用户评论",
+      "routes": [
+        "/openapi/music/comment/user/get-user-comments-by-song"
+      ]
+    },
+    {
+      "id": "9c083dbdfa4540428bea61beda3a3e9f",
+      "title": "论回复列表2",
+      "routes": [
+        "/openapi/music/resource/comment/reply/list/asc"
+      ]
+    },
+    {
+      "id": "459731c083e14476ba1918209804435f",
+      "title": "获取评论",
+      "routes": [
+        "/openapi/music/basic/comments/get/v2",
+        "http://openapi.music.163.com/openapi/music/basic/comments/get/v2"
+      ]
+    },
+    {
+      "id": "9c22b68279014c609f390ad9ee3d07c4",
+      "title": "发布一级评论",
+      "routes": [
+        "/openapi/v1/resource/comments/add"
+      ]
+    },
+    {
+      "id": "c67d802a66c24144b493a0a543c0c90a",
+      "title": "回复评论",
+      "routes": [
+        "/openapi/v1/resource/comments/reply"
+      ]
+    },
+    {
+      "id": "d1a7db22f5c64e59ababda0bcb670b30",
+      "title": "一级评论列表2",
+      "routes": [
+        "/openapi/music/resource/comment/lv1/list/desc"
+      ]
+    },
+    {
+      "id": "07754732d1cc44a0bcd7dd486104ab54",
+      "title": "转售-获取评论",
+      "routes": [
+        "/openapi/music/channel/comments/get/v2"
+      ]
+    },
+    {
+      "id": "1e0714929dc94f998d102c3a678f7787",
+      "title": "转售-获取热度评论",
+      "routes": [
+        "/openapi/music/channel/comments/hot/get/v2"
+      ]
+    }
+  ],
+  "likeOrPraiseRoutes": [
+    "/openapi/listen/together/like/song",
+    "/openapi/music/basic/playlist/song/batch/like",
+    "/openapi/music/basic/playlist/song/like/v2",
+    "/openapi/podcast/recommend/guess/like/radio/list",
+    "http://openapi.music.163.com/openapi/music/basic/playlist/song/batch/like",
+    "http://openapi.music.163.com/openapi/music/basic/playlist/song/like/v2"
+  ],
+  "scope": "Public unauthenticated documentation catalog. No product write requests."
+}

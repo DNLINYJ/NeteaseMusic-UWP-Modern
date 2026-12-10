@@ -1,0 +1,66 @@
+QR LOGIN NATIVE INTEGRATION
+
+Sources to link in NcmModern.dll:
+  qr_login.cpp, qr_bridge.cpp, qr_render.cpp, qr_protocol.cpp, qr/qrcodegen.cpp
+  existing api_research/native/refresh_core.cpp
+
+Existing auth_hook integration (root owns this file):
+  1. Supply extern C uint64_t NcmBeginQrLoginEpoch() noexcept.
+     Increment auth_epoch; call NcmRefreshBeginLogin; clear only music-domain old
+     cookies while preserving NMTID. Return the new epoch.
+  2. After reset_then_navigate starts the normal authorization navigation, call
+     NcmOfferQrLogin(target->view, target->uri).
+  3. For slot 6 native calls, call NcmDispatchQrCompletedUri(...,&handled).
+     Return its HRESULT when handled; otherwise continue existing dispatch.
+
+User flow:
+  An explicit "网易云扫码登录" button is attached above the existing WebView.
+  The QQ path continues unchanged unless the user selects this new button.
+  The native overlay displays a locally rendered QR, status, retry and return.
+  Cancellation/unload invalidates generation and the nonce bridge. Cookies imported
+  by this attempt are retained only if usersettings confirms the same MUSIC_U;
+  otherwise cleanup removes only still-matching values, preserving newer accounts.
+  Polling is
+  bounded by the protocol core. No QR key is sent to a third-party encoder.
+
+Credential handoff:
+  QR code 803 alone does NOT trigger legacy login. The protocol core verifies a
+  newly returned MUSIC_U, account/profile UID equality and the binding response.
+  Valid cookies are installed with HttpCookieManager and original expiries.
+  A memory-only IUriToStreamResolver renders the verified legacy callback JSON.
+  WebView.NavigateToLocalStreamUri emits a REAL NavigationCompleted event.
+  At native slot 6, only the exact event IID and armed nonce URI/current epoch
+  are mapped to a legacy music URI with code=200. No HTTP request is sent there.
+  The ORIGINAL managed callback reads actual local outerHTML and music cookies,
+  invokes AccountService login handling and closes its existing dialog normally.
+
+Static x64 evidence:
+  1811662B0: NavigationCompleted async state machine.
+  1811662FB -> 180F81B80 -> 180E454A0: native event args Uri getter, slot 6.
+  Native event IID: 11E6F20B-EBA7-44C0-889B-EDEB6A064DDD.
+  1811670E0: legacy URI starts with base music URL and contains code=.
+  181166A60 -> 181167020: get cookies from HttpCookieManager.
+  18116649E: InvokeScriptAsync(eval, document.documentElement.outerHTML;).
+  18116654E: RegexOptions=1 (IgnoreCase) for <BODY>(.*)</BODY>.
+  1811666F0 -> 181166800 -> 180F5EE60: parse LoginResponse, write cookie/account.
+  181165C50(true) -> 1811576F0: complete dialog/task and hide popup.
+
+Verification:
+  Production UWP object compilation succeeded.
+  test_qr_bridge.cmd: exact native ABI projection and COM ownership, nonce/epoch/
+  cancellation gates, old BODY extraction, hostile profile escaping, UID mismatch.
+  QR raster decodes to the exact fixed non-account fixture URL with OpenCV.
+  Protocol agent independently passed transport fixtures and real unauthed
+  key/poll=801. No real account was used in these probes.
+  Not yet verified: REAL WebView local navigation through old .NET Native dialog,
+  successful phone scan and old AccountService UI/persistence completion.
+
+NcmQrCounters / NcmQrCounter(index):
+  0 offer calls; 1 unsupported parent; 2 button installed; 3 QR start;
+  4 challenge rendered; 5 HTTP poll; 6 verified account; 7 bridge URI consumed;
+  8 cancelled; 9 expired; 10 failures; 11 local bridge navigation started;
+  12 uncommitted-cookie rollback; 13 persisted login acknowledgement;
+  14 rollback failure; 15 last HRESULT.
+  Counters contain no credentials, identifiers, URL parameters or cookie values.
+
+Package qr/NOTICE.txt with the final app (Project Nayuki MIT license).

@@ -1,0 +1,13 @@
+{
+  "httpStatus": 200,
+  "businessCode": 301,
+  "cookies": [
+    {
+      "name": "NMTID",
+      "domain": ".music.163.com",
+      "path": "/",
+      "hasExpires": true
+    }
+  ],
+  "scope": "anonymous request, no account cookies supplied; values not retained"
+}
