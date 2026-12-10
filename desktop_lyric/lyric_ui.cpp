@@ -42,7 +42,7 @@ using namespace winrt::Windows::UI::Xaml::Media;
 constexpr wchar_t kBottomBtnName[] = L"NcmDesktopLyricBtn";
 constexpr wchar_t kSettingsToggleName[] = L"NcmDesktopLyricToggle";
 constexpr wchar_t kSettingsRowName[] = L"NcmDesktopLyricRow";
-constexpr int kMaxDepth = 48;
+constexpr int kMaxDepth = 64;
 
 std::atomic<bool> g_attachScheduled{false};
 std::atomic<bool> g_syncingToggle{false};
@@ -57,18 +57,6 @@ FrameworkElement FindByName(DependencyObject const& root, std::wstring_view name
     return nullptr;
 }
 
-FrameworkElement FindPlayerActionControl(DependencyObject const& root, int depth = 0) {
-    if (!root || depth > kMaxDepth) return nullptr;
-    if (auto fe = root.try_as<FrameworkElement>()) {
-        if (winrt::get_class_name(fe) == L"NeteaseMusic.Controls.PlayerActionControl") return fe;
-    }
-    const int n = VisualTreeHelper::GetChildrenCount(root);
-    for (int i = 0; i < n; ++i) {
-        if (auto found = FindPlayerActionControl(VisualTreeHelper::GetChild(root, i), depth + 1)) return found;
-    }
-    return nullptr;
-}
-
 Grid FindChildGridInColumn(Grid const& parent, int columnIndex) {
     if (!parent) return nullptr;
     for (auto const& child : parent.Children()) {
@@ -79,6 +67,35 @@ Grid FindChildGridInColumn(Grid const& parent, int columnIndex) {
         }
     }
     return nullptr;
+}
+
+bool IsPlayerActionRootGrid(Grid const& g) {
+    if (!g || g.ColumnDefinitions().Size() < 4) return false;
+    auto transport = FindChildGridInColumn(g, 1);
+    auto actions = FindChildGridInColumn(g, 3);
+    return transport && transport.ColumnDefinitions().Size() >= 3 && actions && actions.ColumnDefinitions().Size() >= 4;
+}
+
+Grid FindPlayerRootContainerScan(DependencyObject const& root, int depth = 0) {
+    if (!root || depth > kMaxDepth) return nullptr;
+    if (auto g = root.try_as<Grid>(); g && g.Name() == L"RootContainer" && IsPlayerActionRootGrid(g)) {
+        return g;
+    }
+    const int n = VisualTreeHelper::GetChildrenCount(root);
+    for (int i = 0; i < n; ++i) {
+        if (auto found = FindPlayerRootContainerScan(VisualTreeHelper::GetChild(root, i), depth + 1)) return found;
+    }
+    return nullptr;
+}
+
+Grid FindPlayerRootContainer(DependencyObject const& root) {
+    if (!root) return nullptr;
+    if (auto area = FindByName(root, L"PlayerActionArea")) {
+        if (auto rc = FindByName(area, L"RootContainer")) {
+            if (auto g = rc.try_as<Grid>(); g && IsPlayerActionRootGrid(g)) return g;
+        }
+    }
+    return FindPlayerRootContainerScan(root);
 }
 
 ButtonBase FindButtonInColumn(Grid const& grid, int columnIndex) {
@@ -134,11 +151,8 @@ bool TryAttachBottomButtonOnUiThread() noexcept {
             return true;
         }
 
-        auto pac = FindPlayerActionControl(win.Content());
-        if (!pac) return false;
-        auto rootGridFe = FindByName(pac, L"RootContainer");
-        auto rootGrid = rootGridFe ? rootGridFe.try_as<Grid>() : nullptr;
-        if (!rootGrid || rootGrid.ColumnDefinitions().Size() < 4) return false;
+        auto rootGrid = FindPlayerRootContainer(win.Content());
+        if (!rootGrid) return false;
 
         auto rightGrid = FindChildGridInColumn(rootGrid, 3);
         if (!rightGrid || rightGrid.ColumnDefinitions().Size() < 4) return false;
@@ -167,7 +181,7 @@ bool TryAttachBottomButtonOnUiThread() noexcept {
         btn.Width(36.0);
         btn.Height(36.0);
         btn.Padding(Thickness{0, 0, 0, 0});
-        btn.Margin(Thickness{2.0, 0.0, 8.0, 0.0});
+        btn.Margin(Thickness{8.0, 0.0, 6.0, 0.0});
         btn.Background(SolidColorBrush(Color{0, 0, 0, 0}));
         btn.BorderThickness(Thickness{0, 0, 0, 0});
         btn.HorizontalAlignment(HorizontalAlignment::Center);
@@ -276,14 +290,10 @@ void DispatchTransportButtonClick(int buttonIndex) noexcept {
             try {
                 bool invoked = false;
                 if (auto win = Window::Current(); win && win.Content()) {
-                    if (auto pac = FindPlayerActionControl(win.Content())) {
-                        if (auto rootGridFe = FindByName(pac, L"RootContainer")) {
-                            if (auto rootGrid = rootGridFe.try_as<Grid>()) {
-                                if (auto transportGrid = FindChildGridInColumn(rootGrid, 1)) {
-                                    if (auto btn = FindButtonInColumn(transportGrid, buttonIndex)) {
-                                        invoked = InvokeButtonPeer(btn);
-                                    }
-                                }
+                    if (auto rootGrid = FindPlayerRootContainer(win.Content())) {
+                        if (auto transportGrid = FindChildGridInColumn(rootGrid, 1)) {
+                            if (auto btn = FindButtonInColumn(transportGrid, buttonIndex)) {
+                                invoked = InvokeButtonPeer(btn);
                             }
                         }
                     }
