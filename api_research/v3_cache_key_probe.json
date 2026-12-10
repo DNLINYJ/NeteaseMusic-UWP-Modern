@@ -1,9 +1,0 @@
-{
-  "route": "/api/v3/playlist/detail",
-  "has_cache_key": true,
-  "http": 200,
-  "code": 200,
-  "trackCount": 3006,
-  "trackIds": 3006,
-  "tracks": 10
-}

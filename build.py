@@ -73,8 +73,7 @@ def main():
     pe = verified_baseline(dll)
     patch_https(pe)
     playlist = apply_playlist_patches(pe.data)
-    # The old cache endpoint returns business code 400 today. Its existing model
-    # consumes the same playlist fields as v3; see analysis_playlist/v4-to-v3-review.json.
+    # The old v4 cached playlist endpoint returns business code 400 today; v3 serves the same schema.
     pe.frozen_string(
         "Playlist cached detail endpoint v3", 0x180BCD570, "/eapi/playlist/v4/detail", "/eapi/v3/playlist/detail"
     )
