@@ -520,7 +520,21 @@ void PushVisibilityImmediately(bool enabled) noexcept {
 
 } // namespace
 
+static bool IsForegroundAppProcess() noexcept {
+    static const bool isMainApp = []() noexcept {
+        wchar_t exePath[MAX_PATH]{};
+        const DWORD n = GetModuleFileNameW(nullptr, exePath, MAX_PATH);
+        if (n == 0 || n >= MAX_PATH) return false;
+        std::wstring_view sv(exePath, n);
+        const auto slash = sv.find_last_of(L"\\/");
+        if (slash != std::wstring_view::npos) sv.remove_prefix(slash + 1);
+        return _wcsicmp(std::wstring(sv).c_str(), L"NeteaseMusic.exe") == 0;
+    }();
+    return isMainApp;
+}
+
 void EnsureDesktopLyricInitialized() noexcept {
+    if (!IsForegroundAppProcess()) return;
     std::call_once(g_initOnce, []() noexcept {
         const bool enabled = LoadPersistedEnabled();
         g_enabled.store(enabled, std::memory_order_relaxed);
@@ -532,11 +546,13 @@ void EnsureDesktopLyricInitialized() noexcept {
 }
 
 bool IsDesktopLyricEnabled() noexcept {
+    if (!IsForegroundAppProcess()) return false;
     EnsureDesktopLyricInitialized();
     return g_enabled.load(std::memory_order_relaxed);
 }
 
 void SetDesktopLyricEnabled(bool enabled) noexcept {
+    if (!IsForegroundAppProcess()) return;
     EnsureDesktopLyricInitialized();
     g_enabled.store(enabled, std::memory_order_relaxed);
     NcmDesktopLyricCounters[0].store(enabled ? 1u : 0u, std::memory_order_relaxed);
@@ -549,10 +565,12 @@ void SetDesktopLyricEnabled(bool enabled) noexcept {
 }
 
 void ToggleDesktopLyricEnabled() noexcept {
+    if (!IsForegroundAppProcess()) return;
     SetDesktopLyricEnabled(!IsDesktopLyricEnabled());
 }
 
 void NotifyDesktopLyricUiHeartbeat(std::uintptr_t slot) noexcept {
+    if (!IsForegroundAppProcess()) return;
     if (slot != 6 && slot != 8 && slot != 11) return;
     EnsureDesktopLyricInitialized();
     if (!g_uiVisible.load(std::memory_order_relaxed)) {
