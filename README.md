@@ -82,7 +82,7 @@ Add-AppxPackage -Path .\NeteaseMusic_<version>_x64_test.appx
 - Windows 10/11 x64
 - Visual Studio 2022/2026（MSVC x64 + UWP 工具集）与 Windows 10/11 SDK（含 `makeappx.exe`、`signtool.exe`、`cppwinrt` 头文件）
 - Python 3.11+（`pip install pefile capstone keystone-engine unicorn`）
-- 在仓库上级目录放置官方原版重打包基线 `Cloud.Music.UWP.Repacked-1.4.1.0_universal.appxbundle` 与本地签名证书 `repacked.pfx` / `repacked.cer`
+- 在仓库上级目录放置来自 [exp-3/CloudMusic.UWP-Repacked](https://github.com/exp-3/CloudMusic.UWP-Repacked) 的基线包 `Cloud.Music.UWP.Repacked-1.4.1.0_universal.appxbundle` 与本地签名证书 `repacked.pfx` / `repacked.cer`
 
 **构建命令**
 
@@ -113,7 +113,8 @@ python .\build.py --comment-profile 1
 
 ---
 
-## 致谢与免责声明
+## 引用、致谢与免责声明
 
+- 基线安装包 `Cloud.Music.UWP.Repacked-1.4.1.0_universal.appxbundle` 来源于 [exp-3/CloudMusic.UWP-Repacked](https://github.com/exp-3/CloudMusic.UWP-Repacked)（网易云音乐 UWP 去自动更新 + 故障修复重打包版）。
 - 二维码生成使用了 Project Nayuki 的 [QR Code generator library](https://www.nayuki.io/page/qr-code-generator-library)（MIT License，详见 [`analysis_auth/qr/NOTICE.txt`](analysis_auth/qr/NOTICE.txt)）。
 - 本项目仅供逆向工程学习与个人旧版客户端维护研究，不提供任何版权音乐资源、VIP 破解或官方客户端原包；请遵守网易云音乐用户协议及相关法律法规。
