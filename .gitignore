@@ -13,6 +13,7 @@ baseline-x64/
 *.appx
 *.appxbundle
 *.cer
+!certs/repacked.cer
 *.pfx
 *.key
 *.pem
