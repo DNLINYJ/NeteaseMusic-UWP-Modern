@@ -516,7 +516,7 @@ void InitTrayIcon() {
 }
 
 void RemoveTrayIcon() {
-    if (g_app.trayAdded) {
+    if (g_app.trayAdded && g_app.hwnd) {
         NOTIFYICONDATAW nid{};
         nid.cbSize = sizeof(nid);
         nid.hWnd = g_app.hwnd;
@@ -527,6 +527,15 @@ void RemoveTrayIcon() {
     if (g_app.trayIcon) {
         DestroyIcon(g_app.trayIcon);
         g_app.trayIcon = nullptr;
+    }
+}
+
+void RequestCleanExit() {
+    RemoveTrayIcon();
+    if (g_app.hwnd && IsWindow(g_app.hwnd)) {
+        DestroyWindow(g_app.hwnd);
+    } else {
+        PostQuitMessage(0);
     }
 }
 
@@ -915,7 +924,7 @@ void ExecuteToolbarButton(ToolbarBtnId id) {
     case ToolbarBtnId::Lock: ApplyLockStyle(true, true); break;
     case ToolbarBtnId::Close:
         SendBarCommand(BarCommand::CloseBar);
-        PostQuitMessage(0);
+        RequestCleanExit();
         break;
     default: break;
     }
@@ -949,7 +958,7 @@ void ShowTrayContextMenu() {
         break;
     case kMenuClose:
         SendBarCommand(BarCommand::CloseBar);
-        PostQuitMessage(0);
+        RequestCleanExit();
         break;
     default: break;
     }
@@ -1011,7 +1020,7 @@ bool PollSharedMemoryAndCheckLiveness() {
 
 void OnTick() {
     if (!PollSharedMemoryAndCheckLiveness()) {
-        PostQuitMessage(0);
+        RequestCleanExit();
         return;
     }
 
@@ -1220,10 +1229,14 @@ LRESULT CALLBACK WndProc(HWND hwnd, UINT msg, WPARAM wParam, LPARAM lParam) {
         return 0;
     }
 
+    case WM_CLOSE:
+    case WM_ENDSESSION: RequestCleanExit(); return 0;
+
     case WM_DESTROY:
         KillTimer(hwnd, kTimerId);
         UnregisterHotKey(hwnd, kHotkeyToggleLock);
         RemoveTrayIcon();
+        g_app.hwnd = nullptr;
         PostQuitMessage(0);
         return 0;
 
@@ -1254,11 +1267,23 @@ int WINAPI wWinMain(HINSTANCE hInstance, HINSTANCE, PWSTR, int) {
 
     const std::wstring pfn = GetPackageFamilyNameStr();
     const std::wstring mutexName = L"Local\\NcmDesktopLyricBar_" + (pfn.empty() ? L"Standalone" : pfn);
-    HANDLE singleMutex = CreateMutexW(nullptr, TRUE, mutexName.c_str());
-    if (!singleMutex || GetLastError() == ERROR_ALREADY_EXISTS) {
-        if (singleMutex) CloseHandle(singleMutex);
+    HANDLE singleMutex = CreateMutexW(nullptr, FALSE, mutexName.c_str());
+    if (!singleMutex) {
+        if (SUCCEEDED(coHr)) CoUninitialize();
         return 0;
     }
+    const DWORD waitRc = WaitForSingleObject(singleMutex, 400);
+    if (waitRc != WAIT_OBJECT_0 && waitRc != WAIT_ABANDONED) {
+        CloseHandle(singleMutex);
+        if (SUCCEEDED(coHr)) CoUninitialize();
+        return 0;
+    }
+
+    auto releaseMutexAndCleanup = [&]() {
+        ReleaseMutex(singleMutex);
+        CloseHandle(singleMutex);
+        if (SUCCEEDED(coHr)) CoUninitialize();
+    };
 
     g_app.startTick = GetTickCount64();
     g_app.ipcDir = ResolveIpcDirectory(overrideShm);
@@ -1267,12 +1292,12 @@ int WINAPI wWinMain(HINSTANCE hInstance, HINSTANCE, PWSTR, int) {
 
     LoadConfig();
     if (!OpenSharedMemory()) {
-        CloseHandle(singleMutex);
+        releaseMutexAndCleanup();
         return 1;
     }
     if (!InitD2D()) {
         CloseSharedMemory();
-        CloseHandle(singleMutex);
+        releaseMutexAndCleanup();
         return 2;
     }
 
@@ -1284,7 +1309,7 @@ int WINAPI wWinMain(HINSTANCE hInstance, HINSTANCE, PWSTR, int) {
     wc.lpszClassName = kWndClass;
     if (!RegisterClassExW(&wc)) {
         CloseSharedMemory();
-        CloseHandle(singleMutex);
+        releaseMutexAndCleanup();
         return 3;
     }
 
@@ -1311,7 +1336,7 @@ int WINAPI wWinMain(HINSTANCE hInstance, HINSTANCE, PWSTR, int) {
                                  g_app.winW, g_app.winH, nullptr, nullptr, hInstance, nullptr);
     if (!g_app.hwnd) {
         CloseSharedMemory();
-        CloseHandle(singleMutex);
+        releaseMutexAndCleanup();
         return 4;
     }
 
@@ -1333,11 +1358,16 @@ int WINAPI wWinMain(HINSTANCE hInstance, HINSTANCE, PWSTR, int) {
         DispatchMessageW(&msg);
     }
 
+    RemoveTrayIcon();
+    if (g_app.hwnd && IsWindow(g_app.hwnd)) {
+        UnregisterHotKey(g_app.hwnd, kHotkeyToggleLock);
+        DestroyWindow(g_app.hwnd);
+        g_app.hwnd = nullptr;
+    }
     if (g_app.memDc && g_app.oldBmp) SelectObject(g_app.memDc, g_app.oldBmp);
     if (g_app.dibBmp) DeleteObject(g_app.dibBmp);
     if (g_app.memDc) DeleteDC(g_app.memDc);
     CloseSharedMemory();
-    CloseHandle(singleMutex);
-    if (SUCCEEDED(coHr)) CoUninitialize();
+    releaseMutexAndCleanup();
     return 0;
 }
