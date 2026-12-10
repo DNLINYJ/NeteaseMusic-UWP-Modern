@@ -157,11 +157,14 @@ def build(app_path, source_path, sdk, dist, bundle_version):
             raise ValueError("Main app version must be higher than the original x64 application package version")
         if "NcmModern.dll" not in main.namelist():
             raise ValueError("The main package lacks the rebuild helper")
+        if "NcmLyricBar.exe" not in main.namelist():
+            raise ValueError("The main package lacks the desktop lyric bar executable")
         original_assets = assets(original)
         main_assets = assets(main)
-        originals = {k: v for k, v in original_assets.items() if k != "NeteaseMusic.dll"}
+        patched_originals = {"NeteaseMusic.dll", "NeteaseMusicNative.dll"}
+        originals = {k: v for k, v in original_assets.items() if k not in patched_originals}
         notice_name = "ThirdPartyNotices/QRCode-Nayuki.txt"
-        additions = {"NeteaseMusic.dll", "NcmModern.dll", "NcmLyricBar.exe"}
+        additions = {"NeteaseMusic.dll", "NeteaseMusicNative.dll", "NcmModern.dll", "NcmLyricBar.exe"}
         if notice_name in main_assets:
             if main_assets[notice_name] != sha((ROOT / "analysis_auth" / "qr" / "NOTICE.txt").read_bytes()):
                 raise ValueError("Unexpected QR library notice")
@@ -169,7 +172,11 @@ def build(app_path, source_path, sdk, dist, bundle_version):
         elif version_tuple(app_version) >= (3, 1, 0, 18):
             raise ValueError("QR library notice missing")
         preserved = {k: v for k, v in main_assets.items() if k not in additions}
-        if preserved != originals or main_assets.get("NeteaseMusic.dll") == original_assets["NeteaseMusic.dll"]:
+        if (
+            preserved != originals
+            or main_assets.get("NeteaseMusic.dll") == original_assets["NeteaseMusic.dll"]
+            or main_assets.get("NeteaseMusicNative.dll") == original_assets["NeteaseMusicNative.dll"]
+        ):
             raise ValueError(
                 "The main application payload does not match the rebuild based on the original x64 package"
             )
