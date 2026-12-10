@@ -78,7 +78,7 @@ bool IsPlayerActionRootGrid(Grid const& g) {
 
 Grid FindPlayerRootContainerScan(DependencyObject const& root, int depth = 0) {
     if (!root || depth > kMaxDepth) return nullptr;
-    if (auto g = root.try_as<Grid>(); g && g.Name() == L"RootContainer" && IsPlayerActionRootGrid(g)) {
+    if (auto g = root.try_as<Grid>(); g && IsPlayerActionRootGrid(g)) {
         return g;
     }
     const int n = VisualTreeHelper::GetChildrenCount(root);
@@ -91,9 +91,10 @@ Grid FindPlayerRootContainerScan(DependencyObject const& root, int depth = 0) {
 Grid FindPlayerRootContainer(DependencyObject const& root) {
     if (!root) return nullptr;
     if (auto area = FindByName(root, L"PlayerActionArea")) {
-        if (auto rc = FindByName(area, L"RootContainer")) {
-            if (auto g = rc.try_as<Grid>(); g && IsPlayerActionRootGrid(g)) return g;
-        }
+        if (auto g = FindPlayerRootContainerScan(area)) return g;
+    }
+    if (auto rc = FindByName(root, L"RootContainer")) {
+        if (auto g = FindPlayerRootContainerScan(rc)) return g;
     }
     return FindPlayerRootContainerScan(root);
 }
@@ -165,23 +166,23 @@ bool TryAttachBottomButtonOnUiThread() noexcept {
 
         TextBlock glyph;
         glyph.Text(L"词");
-        glyph.FontSize(12.5);
+        glyph.FontSize(12.0);
         glyph.HorizontalAlignment(HorizontalAlignment::Center);
         glyph.VerticalAlignment(VerticalAlignment::Center);
 
         Border badge;
-        badge.Width(22.0);
-        badge.Height(22.0);
+        badge.Width(21.0);
+        badge.Height(21.0);
         badge.CornerRadius(CornerRadius{3.0, 3.0, 3.0, 3.0});
         badge.BorderThickness(Thickness{1.2, 1.2, 1.2, 1.2});
         badge.Child(glyph);
 
         Button btn;
         btn.Name(kBottomBtnName);
-        btn.Width(36.0);
-        btn.Height(36.0);
+        btn.Width(34.0);
+        btn.Height(34.0);
         btn.Padding(Thickness{0, 0, 0, 0});
-        btn.Margin(Thickness{8.0, 0.0, 6.0, 0.0});
+        btn.Margin(Thickness{12.0, 0.0, 4.0, 0.0});
         btn.Background(SolidColorBrush(Color{0, 0, 0, 0}));
         btn.BorderThickness(Thickness{0, 0, 0, 0});
         btn.HorizontalAlignment(HorizontalAlignment::Center);
