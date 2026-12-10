@@ -161,7 +161,7 @@ def build(app_path, source_path, sdk, dist, bundle_version):
         main_assets = assets(main)
         originals = {k: v for k, v in original_assets.items() if k != "NeteaseMusic.dll"}
         notice_name = "ThirdPartyNotices/QRCode-Nayuki.txt"
-        additions = {"NeteaseMusic.dll", "NcmModern.dll"}
+        additions = {"NeteaseMusic.dll", "NcmModern.dll", "NcmLyricBar.exe"}
         if notice_name in main_assets:
             if main_assets[notice_name] != sha((ROOT / "analysis_auth" / "qr" / "NOTICE.txt").read_bytes()):
                 raise ValueError("Unexpected QR library notice")

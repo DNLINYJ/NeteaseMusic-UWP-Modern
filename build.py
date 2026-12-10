@@ -23,6 +23,7 @@ from analysis_comments.refresh_patch import (
     patch_refresh_call,
     refresh_blocks,
 )
+from analysis_lyric.lyric_patch import lyric_blocks
 from analysis_playlist.playlist_patch import apply_playlist_patches
 from analysis_playmode.playmode_patch import STATE_SIZE as PLAYMODE_STATE_SIZE
 from analysis_playmode.playmode_patch import playmode_blocks
@@ -47,7 +48,7 @@ def run(args, cwd=ROOT, env=None):
 
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("--version", default="3.1.0.42")
+    parser.add_argument("--version", default="3.1.0.43")
     parser.add_argument("--test-identity", action="store_true", help="Isolated installation for runtime validation")
     parser.add_argument("--sdk", type=Path, default=Path(r"D:\Windows Kits\10\bin\10.0.26100.0\x64"))
     parser.add_argument("--skip-native-build", action="store_true")
@@ -83,6 +84,7 @@ def main():
     startup = startup_blocks(pe)
     patch_playback_wait(pe)
     playmode = playmode_blocks(pe)
+    lyric = lyric_blocks(pe)
     hook = add_dispatch_import(
         pe,
         include_filter=True,
@@ -91,13 +93,18 @@ def main():
         startup_state_size=STARTUP_STATE_SIZE,
         playmode_blocks=playmode,
         playmode_state_size=PLAYMODE_STATE_SIZE,
+        lyric_blocks=lyric,
     )
     if not args.skip_native_build:
         env = dict(os.environ, NCM_NATIVE_DEFINES=f"/DNCM_COMMENT_PROFILE={args.comment_profile}")
         run(["cmd.exe", "/d", "/c", str(ROOT / "build_native.cmd")], env=env)
+        run(["cmd.exe", "/d", "/c", str(ROOT / "desktop_lyric" / "build_lyric_bar.cmd")])
     helper = ROOT / "native-build" / "NcmModern.dll"
     if not helper.is_file():
         raise ValueError("Native helper has not been built")
+    lyric_bar = ROOT / "native-build" / "NcmLyricBar.exe"
+    if not lyric_bar.is_file():
+        raise ValueError("Desktop lyric bar executable has not been built")
     # Exact archive allowlist: only pristine package entries + our reviewed helper.
     stamp = datetime.now(UTC).strftime("%Y%m%dT%H%M%S%fZ")
     stage = ROOT / "build" / stamp / "package"
@@ -118,6 +125,7 @@ def main():
     (stage / "NeteaseMusic.dll").write_bytes(pe.data)
     (stage / "NeteaseMusicNative.dll").write_bytes(native_dll)
     shutil.copyfile(helper, stage / helper.name)
+    shutil.copyfile(lyric_bar, stage / lyric_bar.name)
     notice_name = "ThirdPartyNotices/QRCode-Nayuki.txt"
     notice = (ROOT / "analysis_auth" / "qr" / "NOTICE.txt").read_bytes()
     notice_dest = stage / notice_name
@@ -140,6 +148,41 @@ def main():
         r'(<PackageDependency\b[^>]*Name="Microsoft\.VCLibs\.140\.00"[^>]*MinVersion=")[^"]+',
         r"\g<1>14.0.33519.0",
         manifest,
+    )
+    # Enable Desktop Bridge FullTrustProcess for NcmLyricBar.exe (x64 Windows.Desktop package).
+    manifest = re.sub(
+        r'(<Package\b[^>]*\bIgnorableNamespaces=")([^"]*)(")',
+        lambda m: (
+            m.group(1)
+            + " ".join(dict.fromkeys([*m.group(2).split(), "desktop", "rescap"]))
+            + m.group(3)
+            + ' xmlns:desktop="http://schemas.microsoft.com/appx/manifest/desktop/windows10"'
+            + ' xmlns:rescap="http://schemas.microsoft.com/appx/manifest/foundation/windows10/restrictedcapabilities"'
+        ),
+        manifest,
+        count=1,
+    )
+    manifest = re.sub(r'\s*<TargetDeviceFamily\b[^>]*Name="Windows\.Mobile"[^>]*/>\s*', "\n    ", manifest)
+    manifest = re.sub(
+        r'(<TargetDeviceFamily\b[^>]*Name="Windows\.Desktop"[^>]*MaxVersionTested=")[^"]+',
+        r"\g<1>10.0.19041.0",
+        manifest,
+    )
+    above_lock = '<uap:Extension Category="windows.aboveLockScreen" />'
+    if above_lock not in manifest:
+        raise ValueError("Missing Application Extensions anchor in AppxManifest.xml")
+    manifest = manifest.replace(
+        above_lock,
+        above_lock + '\n        <desktop:Extension Category="windows.fullTrustProcess" Executable="NcmLyricBar.exe" />',
+        1,
+    )
+    dev_cap = '<DeviceCapability Name="location" />'
+    if dev_cap not in manifest:
+        raise ValueError("Missing Capabilities anchor in AppxManifest.xml")
+    manifest = manifest.replace(
+        dev_cap,
+        '<rescap:Capability Name="runFullTrust" />\n    ' + dev_cap,
+        1,
     )
     ET.fromstring(manifest)  # Check well-formedness after the narrow edit.
     manifest_file.write_text(manifest, encoding="utf-8")
@@ -167,11 +210,12 @@ def main():
         packed.read("NeteaseMusic.dll") != bytes(pe.data)
         or packed.read("NeteaseMusicNative.dll") != native_dll
         or packed.read("NcmModern.dll") != helper.read_bytes()
+        or packed.read("NcmLyricBar.exe") != lyric_bar.read_bytes()
     ):
         raise ValueError("Packaged binary differs from the verified stage")
     if packed.read(notice_name) != notice:
         raise ValueError("QR library notice missing or changed")
-    unexpected = set(packed.namelist()) - set(appx.namelist()) - {"NcmModern.dll", notice_name}
+    unexpected = set(packed.namelist()) - set(appx.namelist()) - {"NcmModern.dll", "NcmLyricBar.exe", notice_name}
     if unexpected:
         raise ValueError(f"Unexpected package entries: {unexpected}")
     report = dict(
@@ -184,6 +228,7 @@ def main():
         patched_dll_sha256=sha(pe.data),
         patched_native_dll_sha256=sha(native_dll),
         native_helper_sha256=sha(helper.read_bytes()),
+        lyric_bar_sha256=sha(lyric_bar.read_bytes()),
         version=args.version,
         test_identity=args.test_identity,
         comment_profile=args.comment_profile,

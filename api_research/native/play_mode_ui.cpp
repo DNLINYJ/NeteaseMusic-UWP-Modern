@@ -4,6 +4,7 @@
 #include <windows.h>
 #undef GetCurrentTime
 #include "play_mode.h"
+#include "../../desktop_lyric/lyric_ui.h"
 #include <winrt/Windows.ApplicationModel.Core.h>
 #include <winrt/Windows.Foundation.h>
 #include <winrt/Windows.Foundation.Collections.h>
@@ -139,6 +140,7 @@ bool AttachToggleInRoot(DependencyObject const& root) {
             const bool want = ncm::IsDoubleClickSingleEnabled();
             if (ts.IsOn() != want) ts.IsOn(want);
         }
+        ncm::lyric::SyncDesktopLyricUiVisuals();
         NcmPlayModeCounters[6].store(5, std::memory_order_relaxed);
         return true;
     }
@@ -272,8 +274,12 @@ bool AttachToggleInRoot(DependencyObject const& root) {
 
     if (insertAt <= settingsPanel.Children().Size()) {
         settingsPanel.Children().InsertAt(insertAt, row);
+        ncm::lyric::AttachDesktopLyricSettingsRow(settingsPanel, insertAt + 1, anchorRow, siblingToggle, anchor,
+                                                  siblingSub);
     } else {
         settingsPanel.Children().Append(row);
+        ncm::lyric::AttachDesktopLyricSettingsRow(settingsPanel, settingsPanel.Children().Size(), anchorRow,
+                                                  siblingToggle, anchor, siblingSub);
     }
     NcmPlayModeCounters[6].store(4, std::memory_order_relaxed);
     NcmPlayModeCounters[4].fetch_add(1, std::memory_order_relaxed);

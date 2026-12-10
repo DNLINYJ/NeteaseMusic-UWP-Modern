@@ -22,6 +22,7 @@
 #include "../api_research/native/privilege_content.h"
 #include "../api_research/native/play_mode.h"
 #include "../api_research/native/startup_media_prime.h"
+#include "../desktop_lyric/lyric_bridge.h"
 #endif
 
 using namespace winrt;
@@ -201,6 +202,7 @@ extern "C" __declspec(dllexport) HRESULT __stdcall NcmDispatch2(void* self, void
 #ifndef NCM_AUTH_STANDALONE_TEST
     ncm::EnsurePlayModeInitialized();
     ncm::TryPrimeBackgroundMediaPlayerOnUiThread(slot);
+    ncm::lyric::NotifyDesktopLyricUiHeartbeat(slot);
     ncm::TryEnsureLoginUiHooked();
     if (const auto settingsGen = NcmPlayModeCounters[3].load(std::memory_order_relaxed)) {
         ncm::NotifySettingsViewOpened(settingsGen);

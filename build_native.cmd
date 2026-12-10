@@ -13,6 +13,7 @@ cl /nologo /MP4 /LD /W4 /external:anglebrackets /external:W0 /std:c++20 /EHsc /M
  api_research\native\banner_http.cpp api_research\native\comment_http.cpp api_research\native\login_http.cpp api_research\native\song_like_http.cpp ^
  api_research\native\daily_history.cpp api_research\native\daily_history_ui.cpp ^
  api_research\native\play_mode.cpp api_research\native\play_mode_ui.cpp ^
+ desktop_lyric\lyric_bridge.cpp desktop_lyric\lyric_ui.cpp ^
  api_research\native\startup_media_prime.cpp ^
  api_research\native\comment_verify.cpp api_research\native\comment_verify_gate.cpp api_research\native\comment_verify_ui.cpp ^
  api_research\native\refresh_grant.cpp api_research\native\web_refresh.cpp ^

@@ -94,6 +94,7 @@ def add_dispatch_import(
     startup_state_size=0,
     playmode_blocks=(),
     playmode_state_size=0,
+    lyric_blocks=(),
 ):
     data = pe.data
     if include_filter:
@@ -127,6 +128,10 @@ def add_dispatch_import(
         symbols.append("NcmSinglePlayMode")
         playmode_counters_iat_index = len(symbols)
         symbols.append("NcmPlayModeCounters")
+    lyric_snapshot_iat_index = None
+    if lyric_blocks:
+        lyric_snapshot_iat_index = len(symbols)
+        symbols.append("NcmLyricTrackSnapshot")
     table_size = 8 * (len(symbols) + 1)
     rw += bytes(table_size)
     iat = len(rw)
@@ -245,6 +250,20 @@ def add_dispatch_import(
             raise ValueError(f"Empty playmode block for {site_va:#x}")
         blocks.append((site_va, original, block_va, block, description, None, "jmp"))
         code.extend(block)
+    lyric_start = len(blocks)
+    lyric_snapshot_iat = (
+        pe.base + new_rva + iat + 8 * lyric_snapshot_iat_index if lyric_snapshot_iat_index is not None else None
+    )
+    for site_va, original, emit, description in lyric_blocks:
+        if len(original) < 5 or data[pe.offset(site_va) : pe.offset(site_va) + len(original)] != original:
+            raise ValueError(f"Lyric patch differs from the original code at {site_va:#x}")
+        code.extend(b"\xcc" * (align(len(code), 16) - len(code)))
+        block_va = code_va + len(code)
+        block = emit(block_va, lyric_snapshot_iat)
+        if not block:
+            raise ValueError(f"Empty lyric block for {site_va:#x}")
+        blocks.append((site_va, original, block_va, block, description, None, "jmp"))
+        code.extend(block)
     ro_rva = align(code_rva + len(code), section_alignment)
     unwinds = bytearray()
     original_entries = list(struct.iter_unpack("<III", pdata))
@@ -353,13 +372,19 @@ def add_dispatch_import(
                 blocks[startup_start:playmode_start], parents[startup_start:playmode_start], strict=True
             )
         ]
-    if len(blocks) > playmode_start:
+    if lyric_start > playmode_start:
         report["playmode_state_va"] = hex(playmode_state_va)
         report["playmode_state_size"] = playmode_state_size
         report["playmode_mode_iat_va"] = hex(playmode_mode_iat)
         report["playmode_counters_iat_va"] = hex(playmode_counters_iat)
         report["playmode"] = [
             dict(name=b[4], site_va=hex(b[0]), block_va=hex(b[2]), stub_bytes=b[3].hex(), chained_unwind=list(parent))
-            for b, parent in zip(blocks[playmode_start:], parents[playmode_start:], strict=True)
+            for b, parent in zip(blocks[playmode_start:lyric_start], parents[playmode_start:lyric_start], strict=True)
+        ]
+    if len(blocks) > lyric_start:
+        report["lyric_snapshot_iat_va"] = hex(lyric_snapshot_iat)
+        report["lyric"] = [
+            dict(name=b[4], site_va=hex(b[0]), block_va=hex(b[2]), stub_bytes=b[3].hex(), chained_unwind=list(parent))
+            for b, parent in zip(blocks[lyric_start:], parents[lyric_start:], strict=True)
         ]
     return report

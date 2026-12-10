@@ -656,6 +656,36 @@ def inspect():
                 ):
                     pm["singlePlayModeEnabled"] = bool(struct.unpack("<I", buf.raw)[0])
             result["playMode"] = pm
+        if "NcmDesktopLyricCounters" in exports:
+            names = [
+                "enabled",
+                "trackChangesObserved",
+                "lyricsFetchedOk",
+                "lyricsCacheHits",
+                "lyricsFetchErrors",
+                "fullTrustLaunchCalls",
+                "lastFullTrustHr",
+                "ipcReady",
+                "commandsHandled",
+                "bottomBtnAttached",
+                "settingsToggleAttached",
+                "errors",
+            ]
+            dl = dict(zip(names, read(exports["NcmDesktopLyricCounters"], len(names)), strict=False))
+            dl["lastFullTrustHrHex"] = hex(dl["lastFullTrustHr"])
+            if "NcmLyricTrackSnapshot" in exports:
+                buf = ctypes.create_string_buffer(24)
+                got = ctypes.c_size_t()
+                if (
+                    kernel.ReadProcessMemory(proc, base + exports["NcmLyricTrackSnapshot"], buf, 24, ctypes.byref(got))
+                    and got.value == 24
+                ):
+                    seq, sid, etype, tlen = struct.unpack("<QqII", buf.raw)
+                    dl["snapshotSeq"] = seq
+                    dl["snapshotSongId"] = sid
+                    dl["snapshotEntryType"] = etype
+                    dl["snapshotTitleLen"] = tlen
+            result["desktopLyric"] = dl
         if "NcmQrCounters" in exports:
             names = [
                 "offerCalls",
