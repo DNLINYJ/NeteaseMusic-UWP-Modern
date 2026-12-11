@@ -296,6 +296,7 @@ struct SmsUiState {
     weak_ref<TextBox> smsCodeBox;
     weak_ref<Button> sendBtn;
     weak_ref<Button> toggleBtn;
+    weak_ref<TextBlock> toggleText;
     weak_ref<TextBlock> statusText;
     bool smsMode{false};
     std::atomic<bool> unloaded{false};
@@ -383,13 +384,15 @@ void CustomizePhoneLoginView(DependencyObject const& root) {
     st->phoneBox = make_weak(phoneBox);
     st->passwordBox = make_weak(pwdBox);
 
-    // Build SMS verification row (same cell/slot as PasswordBox).
+    // Build SMS verification row (same slot as PasswordBox).
     Grid smsRow;
     smsRow.Name(SmsRowName);
     smsRow.Visibility(Visibility::Collapsed);
     smsRow.Margin(pwdBox.Margin());
     smsRow.HorizontalAlignment(pwdBox.HorizontalAlignment());
     smsRow.VerticalAlignment(pwdBox.VerticalAlignment());
+    const double pwdHeight = pwdBox.ActualHeight();
+    smsRow.MinHeight(pwdHeight > 24.0 && !std::isnan(pwdHeight) ? pwdHeight : 40.0);
     if (pwdBox.Width() > 0 && !std::isnan(pwdBox.Width())) smsRow.Width(pwdBox.Width());
     if (pwdBox.MaxWidth() > 0 && !std::isnan(pwdBox.MaxWidth())) smsRow.MaxWidth(pwdBox.MaxWidth());
     ColumnDefinition colInput;
@@ -403,6 +406,8 @@ void CustomizePhoneLoginView(DependencyObject const& root) {
     smsBox.PlaceholderText(L"请输入短信验证码");
     smsBox.MaxLength(8);
     smsBox.VerticalAlignment(VerticalAlignment::Stretch);
+    smsBox.VerticalContentAlignment(VerticalAlignment::Center);
+    smsBox.BorderThickness(Thickness{1, 0, 1, 1});
     InputScope scope;
     InputScopeName scopeName;
     scopeName.NameValue(InputScopeNameValue::Number);
@@ -412,7 +417,7 @@ void CustomizePhoneLoginView(DependencyObject const& root) {
 
     Button sendBtn;
     sendBtn.Content(box_value(L"获取验证码"));
-    sendBtn.Margin(Thickness{8, 0, 0, 0});
+    sendBtn.Margin(Thickness{6, 0, 0, 0});
     sendBtn.MinWidth(96);
     sendBtn.VerticalAlignment(VerticalAlignment::Stretch);
     Grid::SetColumn(sendBtn, 1);
@@ -425,7 +430,9 @@ void CustomizePhoneLoginView(DependencyObject const& root) {
     statusText.Visibility(Visibility::Collapsed);
     statusText.FontSize(12.0);
     statusText.TextWrapping(TextWrapping::Wrap);
-    statusText.Margin(Thickness{0, 4, 0, 4});
+    statusText.TextAlignment(TextAlignment::Center);
+    statusText.HorizontalAlignment(HorizontalAlignment::Center);
+    statusText.Margin(Thickness{0, 0, 0, 8});
 
     // Insert smsRow right beside PasswordBox.
     bool insertedRow = false;
@@ -440,49 +447,83 @@ void CustomizePhoneLoginView(DependencyObject const& root) {
         uint32_t idx{};
         if (sp.Children().IndexOf(pwdBox, idx)) {
             sp.Children().InsertAt(idx + 1, smsRow);
-            sp.Children().InsertAt(idx + 2, statusText);
             insertedRow = true;
         }
     }
     if (!insertedRow) return;
 
-    // Build toggle button placed opposite or next to "重设密码".
+    // Build mode toggle styled to match native "重设密码", placed on its own row below "登录"
+    // so it never overlaps either "重设密码" or ErrorMsgTextBlock.
+    Brush toggleFg = resetLabel.Foreground();
+    if (!toggleFg) toggleFg = TryAppResource<Brush>(L"NMTertiaryForegroundThemeBrush");
+    if (!toggleFg) toggleFg = SolidColorBrush(ColorHelper::FromArgb(255, 102, 102, 102));
+
+    TextBlock toggleText;
+    toggleText.Text(L"短信验证码登录");
+    toggleText.FontSize(resetLabel.FontSize() > 0 ? resetLabel.FontSize() : 13.0);
+    toggleText.Foreground(toggleFg);
+
+    Border toggleUnderline;
+    toggleUnderline.BorderThickness(Thickness{0, 0, 0, 1});
+    toggleUnderline.BorderBrush(toggleFg);
+    toggleUnderline.Padding(Thickness{0, 0, 0, 1});
+    toggleUnderline.Child(toggleText);
+
     Button toggleBtn;
     toggleBtn.Name(SmsToggleName);
-    toggleBtn.Content(box_value(L"短信验证码登录"));
+    toggleBtn.Content(toggleUnderline);
     toggleBtn.Background(SolidColorBrush(Colors::Transparent()));
     toggleBtn.BorderThickness(Thickness{0, 0, 0, 0});
-    toggleBtn.Padding(Thickness{4, 2, 4, 2});
-    toggleBtn.FontSize(resetLabel.FontSize() > 0 ? resetLabel.FontSize() : 13.0);
-    if (auto fg = resetLabel.Foreground()) toggleBtn.Foreground(fg);
-    toggleBtn.Margin(resetFe.Margin());
-    toggleBtn.VerticalAlignment(resetFe.VerticalAlignment());
+    toggleBtn.Padding(Thickness{6, 4, 6, 4});
+    toggleBtn.HorizontalAlignment(HorizontalAlignment::Center);
+    toggleBtn.VerticalAlignment(VerticalAlignment::Center);
+
+    StackPanel footerPanel;
+    footerPanel.Orientation(Orientation::Vertical);
+    footerPanel.HorizontalAlignment(HorizontalAlignment::Stretch);
+    footerPanel.Margin(Thickness{0, 12, 0, 0});
+    footerPanel.Children().Append(statusText);
+    footerPanel.Children().Append(toggleBtn);
 
     bool insertedToggle = false;
-    if (auto grid = resetHost.try_as<Grid>()) {
-        Grid::SetRow(toggleBtn, Grid::GetRow(resetFe));
-        Grid::SetColumn(toggleBtn, Grid::GetColumn(resetFe));
-        toggleBtn.HorizontalAlignment(resetFe.HorizontalAlignment() == HorizontalAlignment::Right
-                                          ? HorizontalAlignment::Left
-                                          : HorizontalAlignment::Right);
-        grid.Children().Append(toggleBtn);
-        // If statusText wasn't added in StackPanel above, place it cleanly in this Grid/row below if possible.
-        if (!statusText.Parent()) {
-            Grid::SetRow(statusText, Grid::GetRow(pwdBox));
-            Grid::SetColumn(statusText, Grid::GetColumn(pwdBox));
-            statusText.VerticalAlignment(VerticalAlignment::Bottom);
-            statusText.Margin(Thickness{0, 0, 0, -18});
-            if (auto pwdGrid = pwdParent.try_as<Grid>()) pwdGrid.Children().Append(statusText);
+    auto resetHostParent = VisualTreeHelper::GetParent(resetHost);
+    if (auto formGrid = resetHostParent ? resetHostParent.try_as<Grid>() : Grid{nullptr};
+        formGrid && formGrid.RowDefinitions().Size() >= 3) {
+        RowDefinition footerRow;
+        footerRow.Height(GridLength{1, GridUnitType::Auto});
+        formGrid.RowDefinitions().Append(footerRow);
+        Grid::SetRow(footerPanel, static_cast<int32_t>(formGrid.RowDefinitions().Size() - 1));
+        Grid::SetColumn(footerPanel, 0);
+        if (formGrid.ColumnDefinitions().Size() > 1) {
+            Grid::SetColumnSpan(footerPanel, static_cast<int32_t>(formGrid.ColumnDefinitions().Size()));
         }
+        formGrid.Children().Append(footerPanel);
+        insertedToggle = true;
+    } else if (auto grid = resetHost.try_as<Grid>()) {
+        // Fallback: append a dedicated row inside resetHost instead of sharing resetFe's cell.
+        if (grid.RowDefinitions().Size() == 0) {
+            RowDefinition existingRow;
+            existingRow.Height(GridLength{1, GridUnitType::Auto});
+            grid.RowDefinitions().Append(existingRow);
+        }
+        RowDefinition extraRow;
+        extraRow.Height(GridLength{1, GridUnitType::Auto});
+        grid.RowDefinitions().Append(extraRow);
+        footerPanel.Margin(Thickness{0, 8, 0, 0});
+        Grid::SetRow(footerPanel, static_cast<int32_t>(grid.RowDefinitions().Size() - 1));
+        Grid::SetColumn(footerPanel, 0);
+        if (grid.ColumnDefinitions().Size() > 1) {
+            Grid::SetColumnSpan(footerPanel, static_cast<int32_t>(grid.ColumnDefinitions().Size()));
+        }
+        grid.Children().Append(footerPanel);
         insertedToggle = true;
     } else if (auto sp = resetHost.try_as<StackPanel>()) {
         uint32_t idx{};
         if (sp.Children().IndexOf(resetFe, idx)) {
             if (sp.Orientation() == Orientation::Horizontal) {
-                toggleBtn.Margin(Thickness{12, resetFe.Margin().Top, 0, resetFe.Margin().Bottom});
+                footerPanel.Margin(Thickness{12, resetFe.Margin().Top, 0, resetFe.Margin().Bottom});
             }
-            sp.Children().InsertAt(idx + 1, toggleBtn);
-            if (!statusText.Parent()) sp.Children().InsertAt(idx + 2, statusText);
+            sp.Children().InsertAt(idx + 1, footerPanel);
             insertedToggle = true;
         }
     }
@@ -492,6 +533,7 @@ void CustomizePhoneLoginView(DependencyObject const& root) {
     st->smsCodeBox = make_weak(smsBox);
     st->sendBtn = make_weak(sendBtn);
     st->toggleBtn = make_weak(toggleBtn);
+    st->toggleText = make_weak(toggleText);
     st->statusText = make_weak(statusText);
 
     std::weak_ptr<SmsUiState> weak = st;
@@ -516,8 +558,8 @@ void CustomizePhoneLoginView(DependencyObject const& root) {
                 status.Visibility(Visibility::Collapsed);
                 status.Text(L"");
             }
-            if (auto btn = live->toggleBtn.get()) {
-                btn.Content(box_value(live->smsMode ? L"改用密码登录" : L"短信验证码登录"));
+            if (auto lbl = live->toggleText.get()) {
+                lbl.Text(live->smsMode ? L"改用密码登录" : L"短信验证码登录");
             }
         } catch (...) {
             NcmLoginUiCounters[7].fetch_add(1, std::memory_order_relaxed);

@@ -117,16 +117,18 @@ int main() {
             Check(decoded.find(L"109951174102570642") != std::wstring::npos, "18-digit int64 preserved");
         }
 
-        // 3. Phone password login: cleaned EAPI + countrycode + rememberLogin
+        // 3. Phone password login: cleaned EAPI + countrycode + rememberLogin + deviceId preservation + risk guidance
         {
             HttpRequestMessage req(HttpMethod::Post(), Uri(L"https://music.163.com/eapi/login/cellphone"));
             req.Headers().TryAppendWithoutValidation(L"Cookie", L"MUSIC_A=stale_guest; NMTID=keep456");
             req.Content(MakeEapiRequestContent(
                 L"/api/login/cellphone",
-                LR"({"phone":"13800138000","password":"deadbeef0123456789abcdef01234567","header":{"os":"uwp","MUSIC_A":"stale"},"e_r":false})"));
+                LR"({"phone":"13800138000","password":"deadbeef0123456789abcdef01234567","header":{"os":"uwp","deviceId":"dev-guid-01","MUSIC_A":"stale"},"e_r":false})"));
             auto prepared = ncm::PrepareLoginRequest(req);
             Check(prepared != nullptr, "phone prepared");
             Check(prepared.RequestUri().Path() == L"/eapi/login/cellphone", "phone stays eapi");
+            auto cookie = std::wstring(prepared.Headers().Lookup(L"Cookie"));
+            Check(cookie.find(L"deviceId=dev-guid-01") != std::wstring::npos, "deviceId preserved in Cookie");
             auto form = std::wstring(prepared.Content().ReadAsStringAsync().get());
             auto decodedPayload = JsonObject::Parse(hstring(ncm::DecodeEapiFormPayload(form, L"/api/login/cellphone")));
             Check(decodedPayload.GetNamedString(L"countrycode") == L"86", "default countrycode 86");
@@ -135,6 +137,22 @@ int main() {
             Check(!decodedPayload.HasKey(L"captcha"), "no captcha in password mode");
             auto hdr = decodedPayload.GetNamedObject(L"header");
             Check(hdr.GetNamedString(L"os") == L"pc" && !hdr.HasKey(L"MUSIC_A"), "clean pc header");
+            Check(hdr.GetNamedString(L"deviceId") == L"dev-guid-01", "deviceId preserved in header");
+
+            // Risk-control error keeps original code & message and adds SMS/QR fallback hint
+            HttpResponseMessage riskResp(HttpStatusCode::Ok);
+            riskResp.RequestMessage(prepared);
+            riskResp.Content(HttpBufferContent(
+                ncm::EncodeEapiResponseRaw(LR"({"code":8821,"message":"您当前的网络环境存在安全风险"})", false)));
+            ncm::ObserveLoginResponse(ncm::LoginOperation::Phone, riskResp, req);
+            auto buf = riskResp.Content().ReadAsBufferAsync().get();
+            bool enc{};
+            auto parsedRisk = JsonObject::Parse(hstring(ncm::DecodeEapiResponseRaw(buf, enc)));
+            Check(static_cast<int>(parsedRisk.GetNamedNumber(L"code")) == 8821, "risk code preserved");
+            auto msg = std::wstring(parsedRisk.GetNamedString(L"message"));
+            Check(msg.find(L"您当前的网络环境存在安全风险") != std::wstring::npos, "original risk message kept");
+            Check(msg.find(L"短信验证码") != std::wstring::npos && msg.find(L"扫码登录") != std::wstring::npos,
+                  "fallback hint appended");
         }
 
         // 4. Phone SMS captcha login mode
