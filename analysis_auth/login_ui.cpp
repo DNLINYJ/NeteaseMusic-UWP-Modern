@@ -3,6 +3,7 @@
 #include "../api_research/native/login_http.h"
 #include <winrt/Windows.Foundation.h>
 #include <winrt/Windows.Foundation.Collections.h>
+#include <winrt/Windows.UI.Core.h>
 #include <winrt/Windows.UI.h>
 #include <winrt/Windows.UI.Xaml.h>
 #include <winrt/Windows.UI.Xaml.Automation.Peers.h>
@@ -25,6 +26,7 @@ namespace {
 using namespace winrt;
 using namespace Windows::Foundation;
 using namespace Windows::UI;
+using namespace Windows::UI::Core;
 using namespace Windows::UI::Xaml;
 using namespace Windows::UI::Xaml::Automation::Peers;
 using namespace Windows::UI::Xaml::Automation::Provider;
@@ -292,7 +294,8 @@ void CustomizeOthersLoginPanel(DependencyObject const& root) {
 struct SmsUiState {
     weak_ref<TextBox> phoneBox;
     weak_ref<PasswordBox> passwordBox;
-    weak_ref<Grid> smsRow;
+    weak_ref<FrameworkElement> resetFe;
+    weak_ref<Border> smsRow;
     weak_ref<TextBox> smsCodeBox;
     weak_ref<Button> sendBtn;
     weak_ref<Button> toggleBtn;
@@ -383,31 +386,42 @@ void CustomizePhoneLoginView(DependencyObject const& root) {
     auto st = std::make_shared<SmsUiState>();
     st->phoneBox = make_weak(phoneBox);
     st->passwordBox = make_weak(pwdBox);
+    st->resetFe = make_weak(resetFe);
 
-    // Build SMS verification row (same slot as PasswordBox).
-    Grid smsRow;
-    smsRow.Name(SmsRowName);
-    smsRow.Visibility(Visibility::Collapsed);
-    smsRow.Margin(pwdBox.Margin());
-    smsRow.HorizontalAlignment(pwdBox.HorizontalAlignment());
-    smsRow.VerticalAlignment(pwdBox.VerticalAlignment());
+    // Build SMS verification row matching the native phone/password card border & height.
+    Brush borderBrush = TryAppResource<Brush>(L"NMSecondaryDividerThemeBrush");
+    if (!borderBrush) borderBrush = SolidColorBrush(ColorHelper::FromArgb(255, 229, 229, 229));
+    Brush accentBrush = TryAppResource<Brush>(L"NMHighlightThemeBrush");
+    if (!accentBrush) accentBrush = SolidColorBrush(ColorHelper::FromArgb(255, 198, 47, 47));
+
     const double pwdHeight = pwdBox.ActualHeight();
-    smsRow.MinHeight(pwdHeight > 24.0 && !std::isnan(pwdHeight) ? pwdHeight : 40.0);
-    if (pwdBox.Width() > 0 && !std::isnan(pwdBox.Width())) smsRow.Width(pwdBox.Width());
-    if (pwdBox.MaxWidth() > 0 && !std::isnan(pwdBox.MaxWidth())) smsRow.MaxWidth(pwdBox.MaxWidth());
+    const double rowHeight = (pwdHeight > 28.0 && pwdHeight < 64.0 && !std::isnan(pwdHeight)) ? pwdHeight : 40.0;
+    const double inputFontSize =
+        (phoneBox.FontSize() > 10.0 && phoneBox.FontSize() < 24.0) ? phoneBox.FontSize() : 14.0;
+
+    Grid smsGrid;
+    smsGrid.HorizontalAlignment(HorizontalAlignment::Stretch);
+    smsGrid.VerticalAlignment(VerticalAlignment::Stretch);
     ColumnDefinition colInput;
     colInput.Width(GridLength{1, GridUnitType::Star});
+    ColumnDefinition colSep;
+    colSep.Width(GridLength{1, GridUnitType::Auto});
     ColumnDefinition colBtn;
     colBtn.Width(GridLength{1, GridUnitType::Auto});
-    smsRow.ColumnDefinitions().Append(colInput);
-    smsRow.ColumnDefinitions().Append(colBtn);
+    smsGrid.ColumnDefinitions().Append(colInput);
+    smsGrid.ColumnDefinitions().Append(colSep);
+    smsGrid.ColumnDefinitions().Append(colBtn);
 
     TextBox smsBox;
     smsBox.PlaceholderText(L"请输入短信验证码");
     smsBox.MaxLength(8);
+    smsBox.FontSize(inputFontSize);
+    smsBox.MinHeight(0.0);
+    smsBox.BorderThickness(Thickness{0, 0, 0, 0});
+    smsBox.Background(SolidColorBrush(Colors::Transparent()));
+    smsBox.Padding(Thickness{12, 9, 8, 6});
     smsBox.VerticalAlignment(VerticalAlignment::Stretch);
     smsBox.VerticalContentAlignment(VerticalAlignment::Center);
-    smsBox.BorderThickness(Thickness{1, 0, 1, 1});
     InputScope scope;
     InputScopeName scopeName;
     scopeName.NameValue(InputScopeNameValue::Number);
@@ -415,15 +429,42 @@ void CustomizePhoneLoginView(DependencyObject const& root) {
     smsBox.InputScope(scope);
     Grid::SetColumn(smsBox, 0);
 
+    Rectangle sep;
+    sep.Width(1.0);
+    sep.Height(18.0);
+    sep.Fill(borderBrush);
+    sep.VerticalAlignment(VerticalAlignment::Center);
+    Grid::SetColumn(sep, 1);
+
     Button sendBtn;
     sendBtn.Content(box_value(L"获取验证码"));
-    sendBtn.Margin(Thickness{6, 0, 0, 0});
-    sendBtn.MinWidth(96);
+    sendBtn.FontSize(13.0);
+    sendBtn.Foreground(accentBrush);
+    sendBtn.Background(SolidColorBrush(Colors::Transparent()));
+    sendBtn.BorderThickness(Thickness{0, 0, 0, 0});
+    sendBtn.Padding(Thickness{12, 0, 12, 0});
+    sendBtn.MinWidth(90.0);
     sendBtn.VerticalAlignment(VerticalAlignment::Stretch);
-    Grid::SetColumn(sendBtn, 1);
+    sendBtn.VerticalContentAlignment(VerticalAlignment::Center);
+    Grid::SetColumn(sendBtn, 2);
 
-    smsRow.Children().Append(smsBox);
-    smsRow.Children().Append(sendBtn);
+    smsGrid.Children().Append(smsBox);
+    smsGrid.Children().Append(sep);
+    smsGrid.Children().Append(sendBtn);
+
+    Border smsRow;
+    smsRow.Name(SmsRowName);
+    smsRow.Visibility(Visibility::Collapsed);
+    smsRow.Background(SolidColorBrush(Colors::White()));
+    smsRow.BorderBrush(borderBrush);
+    smsRow.BorderThickness(Thickness{1, 0, 1, 1});
+    smsRow.Margin(pwdBox.Margin());
+    smsRow.HorizontalAlignment(pwdBox.HorizontalAlignment());
+    smsRow.VerticalAlignment(pwdBox.VerticalAlignment());
+    smsRow.Height(rowHeight);
+    if (pwdBox.Width() > 0 && !std::isnan(pwdBox.Width())) smsRow.Width(pwdBox.Width());
+    if (pwdBox.MaxWidth() > 0 && !std::isnan(pwdBox.MaxWidth())) smsRow.MaxWidth(pwdBox.MaxWidth());
+    smsRow.Child(smsGrid);
 
     TextBlock statusText;
     statusText.Name(SmsStatusName);
@@ -544,6 +585,12 @@ void CustomizePhoneLoginView(DependencyObject const& root) {
             st->smsMode = !st->smsMode;
             NcmLoginUiCounters[5].fetch_add(1, std::memory_order_relaxed);
             ncm::ClearPendingSmsLogin();
+            if (auto lbl = st->toggleText.get()) {
+                lbl.Text(st->smsMode ? L"改用密码登录" : L"短信验证码登录");
+            }
+            if (auto reset = st->resetFe.get()) {
+                reset.Visibility(st->smsMode ? Visibility::Collapsed : Visibility::Visible);
+            }
             if (auto pwd = st->passwordBox.get()) {
                 pwd.Password(L"");
                 pwd.Visibility(st->smsMode ? Visibility::Collapsed : Visibility::Visible);
@@ -551,16 +598,22 @@ void CustomizePhoneLoginView(DependencyObject const& root) {
             if (auto row = st->smsRow.get()) {
                 row.Visibility(st->smsMode ? Visibility::Visible : Visibility::Collapsed);
             }
-            if (auto box = st->smsCodeBox.get()) {
-                box.Text(L"");
-                if (st->smsMode) box.Focus(FocusState::Programmatic);
-            }
             if (auto status = st->statusText.get()) {
                 status.Visibility(Visibility::Collapsed);
                 status.Text(L"");
             }
-            if (auto lbl = st->toggleText.get()) {
-                lbl.Text(st->smsMode ? L"改用密码登录" : L"短信验证码登录");
+            if (auto box = st->smsCodeBox.get()) {
+                box.Text(L"");
+                if (st->smsMode) {
+                    auto weakBox = st->smsCodeBox;
+                    try {
+                        box.Dispatcher().RunAsync(CoreDispatcherPriority::Low, [weakBox]() noexcept {
+                            try {
+                                if (auto liveBox = weakBox.get()) liveBox.Focus(FocusState::Programmatic);
+                            } catch (...) {}
+                        });
+                    } catch (...) {}
+                }
             }
         } catch (...) {
             NcmLoginUiCounters[7].fetch_add(1, std::memory_order_relaxed);
