@@ -16,6 +16,8 @@
 #include <winrt/Windows.UI.Xaml.Automation.Provider.h>
 #include <winrt/Windows.UI.Xaml.Controls.h>
 #include <winrt/Windows.UI.Xaml.Controls.Primitives.h>
+#include <winrt/Windows.UI.Xaml.Input.h>
+#include <winrt/Windows.UI.Xaml.Markup.h>
 #include <winrt/Windows.UI.Xaml.Media.h>
 #include <atomic>
 #include <chrono>
@@ -37,6 +39,8 @@ using namespace winrt::Windows::UI::Xaml::Automation::Peers;
 using namespace winrt::Windows::UI::Xaml::Automation::Provider;
 using namespace winrt::Windows::UI::Xaml::Controls;
 using namespace winrt::Windows::UI::Xaml::Controls::Primitives;
+using namespace winrt::Windows::UI::Xaml::Input;
+using namespace winrt::Windows::UI::Xaml::Markup;
 using namespace winrt::Windows::UI::Xaml::Media;
 
 constexpr wchar_t kBottomBtnName[] = L"NcmDesktopLyricBtn";
@@ -122,18 +126,22 @@ template <typename T> T TryAppResource(wchar_t const* key) {
     return nullptr;
 }
 
-void UpdateBottomButtonStyle(Button const& btn, bool enabled) noexcept {
+void UpdateBottomButtonStyle(Button const& btn, bool enabled, bool hovered = false) noexcept {
     if (!btn) return;
     try {
         auto activeBrush = SolidColorBrush(Color{255, 198, 47, 47}); // NetEase red #C62F2F
         Brush idleBrush = TryAppResource<Brush>(L"NMTertiaryForegroundThemeBrush");
         if (!idleBrush) idleBrush = SolidColorBrush(Color{255, 118, 118, 118});
+        Brush hoverIdleBrush = TryAppResource<Brush>(L"NMPrimaryForegroundThemeBrush");
+        if (!hoverIdleBrush) hoverIdleBrush = SolidColorBrush(Color{255, 51, 51, 51});
 
+        Brush fg = enabled ? Brush(activeBrush) : (hovered ? hoverIdleBrush : idleBrush);
         if (auto border = btn.Content().try_as<Border>()) {
-            border.BorderBrush(enabled ? Brush(activeBrush) : idleBrush);
-            border.Background(enabled ? SolidColorBrush(Color{24, 198, 47, 47}) : SolidColorBrush(Color{0, 0, 0, 0}));
+            border.BorderBrush(fg);
+            border.Background(enabled ? SolidColorBrush(Color{static_cast<uint8_t>(hovered ? 38 : 24), 198, 47, 47})
+                                      : SolidColorBrush(Color{0, 0, 0, 0}));
             if (auto tb = border.Child().try_as<TextBlock>()) {
-                tb.Foreground(enabled ? Brush(activeBrush) : idleBrush);
+                tb.Foreground(fg);
             }
         }
         ToolTipService::SetToolTip(btn, box_value(enabled ? L"关闭桌面歌词" : L"打开桌面歌词"));
@@ -206,12 +214,33 @@ bool TryAttachBottomButtonOnUiThread() noexcept {
         btn.Margin(Thickness{0.0, 0.0, 0.0, 0.0});
         btn.Background(SolidColorBrush(Color{0, 0, 0, 0}));
         btn.BorderThickness(Thickness{0, 0, 0, 0});
+        btn.UseSystemFocusVisuals(false);
         btn.HorizontalAlignment(HorizontalAlignment::Center);
         btn.VerticalAlignment(VerticalAlignment::Center);
+        try {
+            auto tmpl =
+                XamlReader::Load(
+                    LR"(<ControlTemplate xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation" TargetType="Button"><Grid Background="Transparent"><ContentPresenter Content="{TemplateBinding Content}" HorizontalAlignment="Center" VerticalAlignment="Center"/></Grid></ControlTemplate>)")
+                    .try_as<ControlTemplate>();
+            if (tmpl) btn.Template(tmpl);
+        } catch (...) {}
         btn.Content(badge);
-        UpdateBottomButtonStyle(btn, IsDesktopLyricEnabled());
+        UpdateBottomButtonStyle(btn, IsDesktopLyricEnabled(), false);
 
-        btn.Click([](IInspectable const&, RoutedEventArgs const&) { ToggleDesktopLyricEnabled(); });
+        auto hovered = std::make_shared<bool>(false);
+        auto weakBtn = make_weak(btn);
+        btn.PointerEntered([weakBtn, hovered](IInspectable const&, PointerRoutedEventArgs const&) noexcept {
+            *hovered = true;
+            if (auto live = weakBtn.get()) UpdateBottomButtonStyle(live, IsDesktopLyricEnabled(), true);
+        });
+        btn.PointerExited([weakBtn, hovered](IInspectable const&, PointerRoutedEventArgs const&) noexcept {
+            *hovered = false;
+            if (auto live = weakBtn.get()) UpdateBottomButtonStyle(live, IsDesktopLyricEnabled(), false);
+        });
+        btn.Click([weakBtn, hovered](IInspectable const&, RoutedEventArgs const&) {
+            ToggleDesktopLyricEnabled();
+            if (auto live = weakBtn.get()) UpdateBottomButtonStyle(live, IsDesktopLyricEnabled(), *hovered);
+        });
 
         Grid::SetColumn(btn, kInsertCol);
         rightGrid.Children().Append(btn);
