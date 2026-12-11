@@ -536,70 +536,65 @@ void CustomizePhoneLoginView(DependencyObject const& root) {
     st->toggleText = make_weak(toggleText);
     st->statusText = make_weak(statusText);
 
+    // SmsUiState holds only weak_ref handles to XAML elements, so owning shared_ptr in
+    // our injected controls' delegates is acyclic and keeps state alive until unload.
     std::weak_ptr<SmsUiState> weak = st;
-    toggleBtn.Click([weak](auto const&, auto const&) noexcept {
-        auto live = weak.lock();
-        if (!live) return;
+    toggleBtn.Click([st](auto const&, auto const&) noexcept {
         try {
-            live->smsMode = !live->smsMode;
+            st->smsMode = !st->smsMode;
             NcmLoginUiCounters[5].fetch_add(1, std::memory_order_relaxed);
             ncm::ClearPendingSmsLogin();
-            if (auto pwd = live->passwordBox.get()) {
+            if (auto pwd = st->passwordBox.get()) {
                 pwd.Password(L"");
-                pwd.Visibility(live->smsMode ? Visibility::Collapsed : Visibility::Visible);
+                pwd.Visibility(st->smsMode ? Visibility::Collapsed : Visibility::Visible);
             }
-            if (auto row = live->smsRow.get()) {
-                row.Visibility(live->smsMode ? Visibility::Visible : Visibility::Collapsed);
+            if (auto row = st->smsRow.get()) {
+                row.Visibility(st->smsMode ? Visibility::Visible : Visibility::Collapsed);
             }
-            if (auto box = live->smsCodeBox.get()) {
+            if (auto box = st->smsCodeBox.get()) {
                 box.Text(L"");
+                if (st->smsMode) box.Focus(FocusState::Programmatic);
             }
-            if (auto status = live->statusText.get()) {
+            if (auto status = st->statusText.get()) {
                 status.Visibility(Visibility::Collapsed);
                 status.Text(L"");
             }
-            if (auto lbl = live->toggleText.get()) {
-                lbl.Text(live->smsMode ? L"改用密码登录" : L"短信验证码登录");
+            if (auto lbl = st->toggleText.get()) {
+                lbl.Text(st->smsMode ? L"改用密码登录" : L"短信验证码登录");
             }
         } catch (...) {
             NcmLoginUiCounters[7].fetch_add(1, std::memory_order_relaxed);
         }
     });
 
-    smsBox.TextChanged([weak](auto const&, auto const&) noexcept {
-        if (auto live = weak.lock()) SyncSmsCodeToPasswordBox(live);
-    });
+    smsBox.TextChanged([st](auto const&, auto const&) noexcept { SyncSmsCodeToPasswordBox(st); });
 
     st->phoneChangedToken = phoneBox.TextChanged([weak](auto const&, auto const&) noexcept {
         if (auto live = weak.lock()) SyncSmsCodeToPasswordBox(live);
     });
 
-    sendBtn.Click([weak](auto const&, auto const&) noexcept {
-        auto live = weak.lock();
-        if (!live) return;
+    sendBtn.Click([st](auto const&, auto const&) noexcept {
         try {
-            auto phoneBox = live->phoneBox.get();
-            auto sendBtn = live->sendBtn.get();
+            auto phoneBox = st->phoneBox.get();
+            auto sendBtn = st->sendBtn.get();
             if (!phoneBox || !sendBtn) return;
             auto phone = std::wstring(phoneBox.Text());
             NcmLoginUiCounters[6].fetch_add(1, std::memory_order_relaxed);
             sendBtn.IsEnabled(false);
             sendBtn.Content(box_value(L"发送中…"));
-            auto gen = live->sendGen.fetch_add(1, std::memory_order_relaxed) + 1;
-            SendSmsAndCountdown(live, gen, std::move(phone));
+            auto gen = st->sendGen.fetch_add(1, std::memory_order_relaxed) + 1;
+            SendSmsAndCountdown(st, gen, std::move(phone));
         } catch (...) {
             NcmLoginUiCounters[7].fetch_add(1, std::memory_order_relaxed);
         }
     });
 
-    toggleBtn.Unloaded([weak](auto const&, auto const&) noexcept {
-        auto live = weak.lock();
-        if (!live) return;
-        live->unloaded.store(true, std::memory_order_release);
-        live->sendGen.fetch_add(1, std::memory_order_relaxed);
+    toggleBtn.Unloaded([st](auto const&, auto const&) noexcept {
+        st->unloaded.store(true, std::memory_order_release);
+        st->sendGen.fetch_add(1, std::memory_order_relaxed);
         ncm::ClearPendingSmsLogin();
         try {
-            if (auto pb = live->phoneBox.get()) pb.TextChanged(live->phoneChangedToken);
+            if (auto pb = st->phoneBox.get()) pb.TextChanged(st->phoneChangedToken);
         } catch (...) {}
     });
 
