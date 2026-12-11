@@ -48,7 +48,7 @@ def run(args, cwd=ROOT, env=None):
 
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("--version", default="3.1.0.51")
+    parser.add_argument("--version", default="3.1.0.52")
     parser.add_argument("--test-identity", action="store_true", help="Isolated installation for runtime validation")
     parser.add_argument("--sdk", type=Path, default=Path(r"D:\Windows Kits\10\bin\10.0.26100.0\x64"))
     parser.add_argument("--skip-native-build", action="store_true")

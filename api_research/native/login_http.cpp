@@ -38,11 +38,82 @@ constexpr wchar_t WantsEncryptedProperty[] = L"Ncm.Login.WantsEncrypted.v1";
 constexpr wchar_t UsedSmsProperty[] = L"Ncm.Login.UsedSms.v1";
 constexpr wchar_t DesktopUserAgent[] =
     L"Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) "
-    L"Chrome/131.0.0.0 Safari/537.36 NeteaseMusicUWPRebuild/3.1.0";
+    L"Chrome/131.0.0.0 Safari/537.36";
 
 std::mutex smsMutex;
 std::wstring pendingSmsPhone;
 std::wstring pendingSmsCaptcha;
+std::wstring cachedSmsNmtid;
+
+struct WebSessionTokens {
+    std::wstring wnmcid;
+    std::wstring nuid;
+    std::wstring nnid;
+};
+
+WebSessionTokens const& ProcessWebTokens() {
+    static WebSessionTokens const tokens = [] {
+        WebSessionTokens t;
+        auto nowMs =
+            std::chrono::duration_cast<std::chrono::milliseconds>(std::chrono::system_clock::now().time_since_epoch())
+                .count();
+        std::wstring prefix;
+        prefix.reserve(6);
+        for (int i = 0; i < 6; ++i) {
+            prefix.push_back(static_cast<wchar_t>(L'a' + (CryptographicBuffer::GenerateRandomNumber() % 26u)));
+        }
+        t.wnmcid = prefix + L"." + std::to_wstring(nowMs) + L".01.0";
+        t.nuid = std::wstring(CryptographicBuffer::EncodeToHexString(CryptographicBuffer::GenerateRandom(16)));
+        t.nnid = t.nuid + L"," + std::to_wstring(nowMs);
+        return t;
+    }();
+    return tokens;
+}
+
+std::wstring ReadCachedSmsNmtid() noexcept {
+    try {
+        std::lock_guard lock(smsMutex);
+        return cachedSmsNmtid;
+    } catch (...) {
+        return {};
+    }
+}
+
+void RememberNmtidFromResponse(HttpResponseMessage const& resp) noexcept {
+    try {
+        auto headers = resp.Headers();
+        if (!headers.HasKey(L"Set-Cookie")) return;
+        for (auto const& record : ncm::SplitSetCookieHeader(std::wstring(headers.Lookup(L"Set-Cookie")))) {
+            auto semi = record.find(L';');
+            auto head = record.substr(0, semi);
+            auto eq = head.find(L'=');
+            if (eq == head.npos) continue;
+            auto name = std::wstring(head.substr(0, eq));
+            auto first = name.find_first_not_of(L" \t");
+            auto last = name.find_last_not_of(L" \t");
+            if (first == name.npos) continue;
+            name = name.substr(first, last - first + 1);
+            if (name != L"NMTID") continue;
+            auto val = std::wstring(head.substr(eq + 1));
+            auto vf = val.find_first_not_of(L" \t");
+            auto vl = val.find_last_not_of(L" \t");
+            if (vf == val.npos) continue;
+            val = val.substr(vf, vl - vf + 1);
+            if (val.empty() || val.size() > 256) continue;
+            {
+                std::lock_guard lock(smsMutex);
+                cachedSmsNmtid = val;
+            }
+            try {
+                HttpBaseProtocolFilter filter;
+                HttpCookie cookie(L"NMTID", L".music.163.com", L"/");
+                cookie.Value(hstring(val));
+                (void)filter.CookieManager().SetCookie(cookie);
+            } catch (...) {}
+            break;
+        }
+    } catch (...) {}
+}
 
 void WipeString(std::wstring& s) noexcept {
     if (!s.empty()) SecureZeroMemory(s.data(), s.size() * sizeof(wchar_t));
@@ -133,51 +204,14 @@ void ReadAppLoginTokensFromStore(std::wstring& nmtid, std::wstring& deviceId) no
 }
 
 std::wstring BuildCleanLoginCookieHeader(std::wstring const& nmtid, std::wstring const& deviceId) {
-    std::wstring out = L"os=pc; appver=3.1.17.204416";
+    auto const& t = ProcessWebTokens();
+    std::wstring out = L"__remember_me=true; ntes_kaola_ad=1; os=pc; appver=3.1.17.204416; "
+                       L"osver=Microsoft-Windows-10-Professional-build-19045-64bit; channel=netease; "
+                       L"WEVNSM=1.0.0; WNMCID=" +
+                       t.wnmcid + L"; _ntes_nuid=" + t.nuid + L"; _ntes_nnid=" + t.nnid;
     if (!deviceId.empty()) out += L"; deviceId=" + deviceId;
     if (!nmtid.empty()) out += L"; NMTID=" + nmtid;
     return out;
-}
-
-JsonObject BuildCleanPcEapiHeader(std::wstring const& nmtid, std::wstring const& deviceId) {
-    JsonObject header;
-    header.Insert(L"os", JsonValue::CreateStringValue(L"pc"));
-    header.Insert(L"osver", JsonValue::CreateStringValue(L"Microsoft-Windows-10-Professional-build-19045-64bit"));
-    header.Insert(L"appver", JsonValue::CreateStringValue(L"3.1.17.204416"));
-    header.Insert(L"channel", JsonValue::CreateStringValue(L"netease"));
-    if (!deviceId.empty()) header.Insert(L"deviceId", JsonValue::CreateStringValue(hstring(deviceId)));
-    if (!nmtid.empty()) header.Insert(L"NMTID", JsonValue::CreateStringValue(hstring(nmtid)));
-    auto nowMs =
-        std::chrono::duration_cast<std::chrono::milliseconds>(std::chrono::system_clock::now().time_since_epoch())
-            .count();
-    auto suffix = std::to_wstring(CryptographicBuffer::GenerateRandomNumber() % 10000u);
-    if (suffix.size() < 4) suffix.insert(0, 4 - suffix.size(), L'0');
-    header.Insert(L"requestId", JsonValue::CreateStringValue(hstring(std::to_wstring(nowMs) + L"_" + suffix)));
-    return header;
-}
-
-std::wstring EncodeEapiParams(std::wstring const& route, std::wstring const& serializedJson) {
-    auto md5 = HashAlgorithmProvider::OpenAlgorithm(HashAlgorithmNames::Md5());
-    auto digest = CryptographicBuffer::EncodeToHexString(md5.HashData(CryptographicBuffer::ConvertStringToBinary(
-        hstring(L"nobody" + route + L"use" + serializedJson + L"md5forencrypt"), BinaryStringEncoding::Utf8)));
-    auto plain = CryptographicBuffer::ConvertStringToBinary(
-        hstring(route + L"-36cd479b6b5-" + serializedJson + L"-36cd479b6b5-" + std::wstring(digest)),
-        BinaryStringEncoding::Utf8);
-    auto aes = SymmetricKeyAlgorithmProvider::OpenAlgorithm(SymmetricAlgorithmNames::AesEcbPkcs7());
-    auto key = aes.CreateSymmetricKey(
-        CryptographicBuffer::ConvertStringToBinary(L"e82ckenh8dichen8", BinaryStringEncoding::Utf8));
-    auto hex = std::wstring(CryptographicBuffer::EncodeToHexString(CryptographicEngine::Encrypt(key, plain, nullptr)));
-    for (auto& ch : hex)
-        ch = static_cast<wchar_t>(std::towupper(ch));
-    return hex;
-}
-
-HttpBufferContent MakeEapiFormContent(std::wstring const& route, JsonObject const& payload) {
-    auto serialized = ncm::StringifyJsonPreservingInt64(payload);
-    auto form = L"params=" + EncodeEapiParams(route, serialized);
-    HttpBufferContent content(CryptographicBuffer::ConvertStringToBinary(hstring(form), BinaryStringEncoding::Utf8));
-    content.Headers().ContentType(Headers::HttpMediaTypeHeaderValue(L"application/x-www-form-urlencoded"));
-    return content;
 }
 
 bool CopyCleanLoginHeaders(HttpRequestMessage const& source, HttpRequestMessage const& target,
@@ -268,7 +302,9 @@ LoginOperation IdentifyLoginRequest(HttpRequestMessage const& request) noexcept 
             return LoginOperation::None;
         auto path = uri.Path();
         if (path == L"/eapi/login" || path == L"/weapi/login") return LoginOperation::Email;
-        if (path == L"/eapi/login/cellphone") return LoginOperation::Phone;
+        if (path == L"/eapi/login/cellphone" || path == L"/weapi/w/login/cellphone" ||
+            path == L"/weapi/login/cellphone")
+            return LoginOperation::Phone;
     } catch (...) {}
     return LoginOperation::None;
 }
@@ -324,6 +360,8 @@ HttpRequestMessage PrepareLoginRequest(HttpRequestMessage const& request) noexce
         auto payload = ParseJsonPreservingInt64(DecodeEapiFormPayload(form, internalPath));
         auto nmtid = ExtractNmtidCookie(request);
         auto deviceId = ExtractDeviceId(request, payload);
+        if (nmtid.empty() || deviceId.empty()) ReadAppLoginTokensFromStore(nmtid, deviceId);
+        if (nmtid.empty()) nmtid = ReadCachedSmsNmtid();
 
         if (operation == LoginOperation::Email) {
             auto username = std::wstring(payload.GetNamedString(L"username", L""));
@@ -353,27 +391,31 @@ HttpRequestMessage PrepareLoginRequest(HttpRequestMessage const& request) noexce
             auto countrycode = std::wstring(payload.GetNamedString(L"countrycode", L""));
             if (countrycode.empty()) countrycode = L"86";
 
-            JsonObject cleanPayload;
-            cleanPayload.Insert(L"phone", JsonValue::CreateStringValue(hstring(phone)));
-            cleanPayload.Insert(L"countrycode", JsonValue::CreateStringValue(hstring(countrycode)));
-            cleanPayload.Insert(L"rememberLogin", JsonValue::CreateStringValue(L"true"));
+            // NetEase's current PC/Web phone login endpoint is /weapi/w/login/cellphone
+            // with type=1, https=true, remember=true, secureCaptcha="", csrf_token="".
+            JsonObject webPayload;
+            webPayload.Insert(L"type", JsonValue::CreateStringValue(L"1"));
+            webPayload.Insert(L"https", JsonValue::CreateStringValue(L"true"));
+            webPayload.Insert(L"phone", JsonValue::CreateStringValue(hstring(phone)));
+            webPayload.Insert(L"countrycode", JsonValue::CreateStringValue(hstring(countrycode)));
 
             bool usedSms = false;
             auto smsCaptcha = ReadPendingSmsCaptchaFor(phone);
             if (smsCaptcha && !smsCaptcha->empty()) {
-                cleanPayload.Insert(L"captcha", JsonValue::CreateStringValue(hstring(*smsCaptcha)));
+                webPayload.Insert(L"captcha", JsonValue::CreateStringValue(hstring(*smsCaptcha)));
                 usedSms = true;
                 ++NcmLoginCounters[2];
             } else {
                 if (password.empty()) return nullptr;
-                cleanPayload.Insert(L"password", JsonValue::CreateStringValue(hstring(password)));
+                webPayload.Insert(L"password", JsonValue::CreateStringValue(hstring(password)));
             }
-            cleanPayload.Insert(L"header", BuildCleanPcEapiHeader(nmtid, deviceId));
-            cleanPayload.Insert(L"e_r", JsonValue::CreateBooleanValue(false));
+            webPayload.Insert(L"remember", JsonValue::CreateStringValue(L"true"));
+            webPayload.Insert(L"secureCaptcha", JsonValue::CreateStringValue(L""));
+            webPayload.Insert(L"csrf_token", JsonValue::CreateStringValue(L""));
 
-            HttpRequestMessage prepared(HttpMethod::Post(), Uri(L"https://music.163.com/eapi/login/cellphone"));
-            if (!CopyCleanLoginHeaders(request, prepared, nmtid, deviceId, /*addWebHeaders=*/false)) return nullptr;
-            prepared.Content(MakeEapiFormContent(L"/api/login/cellphone", cleanPayload));
+            HttpRequestMessage prepared(HttpMethod::Post(), Uri(L"https://music.163.com/weapi/w/login/cellphone"));
+            if (!CopyCleanLoginHeaders(request, prepared, nmtid, deviceId, /*addWebHeaders=*/true)) return nullptr;
+            prepared.Content(MakeCommentWebContentFromJson(StringifyJsonPreservingInt64(webPayload)));
             prepared.Properties().Insert(WantsEncryptedProperty, box_value(wantsEncrypted));
             prepared.Properties().Insert(UsedSmsProperty, box_value(usedSms));
             ++NcmLoginCounters[1];
@@ -425,12 +467,13 @@ void ObserveLoginResponse(LoginOperation operation, HttpResponseMessage const& r
             usedSms = unbox_value<bool>(req.Properties().Lookup(UsedSmsProperty));
         }
         bool bodyRewritten = false;
-        if (operation == LoginOperation::Phone && !usedSms && code && *code != 200) {
+        if (operation == LoginOperation::Phone && code && *code != 200) {
             auto msg = ReadJsonMessage(parsed);
             if (!msg.empty() &&
                 (msg.find(L"安全风险") != std::wstring::npos || msg.find(L"环境异常") != std::wstring::npos) &&
                 msg.find(L"扫码") == std::wstring::npos) {
-                auto guided = msg + L"（建议改用下方短信验证码或返回扫码登录）";
+                auto guided =
+                    msg + (usedSms ? L"（可返回登录首页改用扫码登录）" : L"（建议改用下方短信验证码或返回扫码登录）");
                 parsed.SetNamedValue(L"message", JsonValue::CreateStringValue(hstring(guided)));
                 parsed.SetNamedValue(L"msg", JsonValue::CreateStringValue(hstring(guided)));
                 rawJson = StringifyJsonPreservingInt64(parsed);
@@ -497,16 +540,19 @@ SmsSendResult SendSmsCaptchaSync(std::wstring const& phone, std::wstring const& 
         std::wstring nmtid;
         std::wstring deviceId;
         ReadAppLoginTokensFromStore(nmtid, deviceId);
+        if (nmtid.empty()) nmtid = ReadCachedSmsNmtid();
 
         JsonObject payload;
-        payload.Insert(L"cellphone", JsonValue::CreateStringValue(hstring(cleanPhone)));
         payload.Insert(L"ctcode", JsonValue::CreateStringValue(hstring(cleanCt)));
-        payload.Insert(L"header", BuildCleanPcEapiHeader(nmtid, deviceId));
-        payload.Insert(L"e_r", JsonValue::CreateBooleanValue(false));
+        payload.Insert(L"secrete", JsonValue::CreateStringValue(L"music_middleuser_pclogin"));
+        payload.Insert(L"cellphone", JsonValue::CreateStringValue(hstring(cleanPhone)));
+        payload.Insert(L"csrf_token", JsonValue::CreateStringValue(L""));
 
-        HttpRequestMessage req(HttpMethod::Post(), Uri(L"https://music.163.com/eapi/sms/captcha/sent"));
-        req.Content(MakeEapiFormContent(L"/api/sms/captcha/sent", payload));
+        HttpRequestMessage req(HttpMethod::Post(), Uri(L"https://music.163.com/weapi/sms/captcha/sent"));
+        req.Content(MakeCommentWebContentFromJson(StringifyJsonPreservingInt64(payload)));
         req.Headers().TryAppendWithoutValidation(L"User-Agent", DesktopUserAgent);
+        req.Headers().Referer(Uri(L"https://music.163.com/"));
+        req.Headers().TryAppendWithoutValidation(L"Origin", L"https://music.163.com");
         req.Headers().TryAppendWithoutValidation(L"Cookie", hstring(BuildCleanLoginCookieHeader(nmtid, deviceId)));
 
         auto op = client.SendRequestAsync(req, HttpCompletionOption::ResponseContentRead);
@@ -516,6 +562,7 @@ SmsSendResult SendSmsCaptchaSync(std::wstring const& phone, std::wstring const& 
             return result;
         }
         auto resp = op.GetResults();
+        RememberNmtidFromResponse(resp);
         result.httpStatus = static_cast<int>(resp.StatusCode());
         auto readOp = resp.Content().ReadAsBufferAsync();
         if (readOp.wait_for(std::chrono::seconds(10)) != AsyncStatus::Completed) {

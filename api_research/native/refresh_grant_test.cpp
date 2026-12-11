@@ -39,6 +39,7 @@ int main() {
         Check(IsNativeLoginRequest(req(L"https://music.163.com/eapi/login")));
         Check(IsNativeLoginRequest(req(L"https://music.163.com/weapi/login")));
         Check(IsNativeLoginRequest(req(L"https://music.163.com/eapi/login/cellphone?test=1")));
+        Check(IsNativeLoginRequest(req(L"https://music.163.com/weapi/w/login/cellphone")));
         Check(!IsNativeLoginRequest(req(L"https://music.163.com:444/eapi/login")));
         Check(!IsNativeLoginRequest(req(L"https://example.org/eapi/login")));
         Check(!IsNativeLoginRequest(req(L"https://music.163.com/eapi/register/anonimous")));

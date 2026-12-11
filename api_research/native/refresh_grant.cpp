@@ -231,7 +231,8 @@ bool IsNativeLoginRequest(HttpRequestMessage const& request) {
     if (!uri || uri.SchemeName() != L"https" || uri.Host() != L"music.163.com" || uri.Port() != 443 ||
         !uri.UserName().empty() || !uri.Password().empty())
         return false;
-    return uri.Path() == L"/eapi/login" || uri.Path() == L"/weapi/login" || uri.Path() == L"/eapi/login/cellphone";
+    return uri.Path() == L"/eapi/login" || uri.Path() == L"/weapi/login" || uri.Path() == L"/eapi/login/cellphone" ||
+           uri.Path() == L"/weapi/w/login/cellphone";
 }
 void CancelNativeLoginReceipt() {
     ++nativeLoginOrdinal;
