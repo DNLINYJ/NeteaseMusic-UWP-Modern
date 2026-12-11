@@ -126,12 +126,12 @@ void UpdateBottomButtonStyle(Button const& btn, bool enabled) noexcept {
     if (!btn) return;
     try {
         auto activeBrush = SolidColorBrush(Color{255, 198, 47, 47}); // NetEase red #C62F2F
-        Brush idleBrush = TryAppResource<Brush>(L"NMSecondaryForegroundThemeBrush");
-        if (!idleBrush) idleBrush = SolidColorBrush(Color{255, 110, 110, 110});
+        Brush idleBrush = TryAppResource<Brush>(L"NMTertiaryForegroundThemeBrush");
+        if (!idleBrush) idleBrush = SolidColorBrush(Color{255, 118, 118, 118});
 
         if (auto border = btn.Content().try_as<Border>()) {
             border.BorderBrush(enabled ? Brush(activeBrush) : idleBrush);
-            border.Background(enabled ? SolidColorBrush(Color{26, 198, 47, 47}) : SolidColorBrush(Color{0, 0, 0, 0}));
+            border.Background(enabled ? SolidColorBrush(Color{24, 198, 47, 47}) : SolidColorBrush(Color{0, 0, 0, 0}));
             if (auto tb = border.Child().try_as<TextBlock>()) {
                 tb.Foreground(enabled ? Brush(activeBrush) : idleBrush);
             }
@@ -158,31 +158,52 @@ bool TryAttachBottomButtonOnUiThread() noexcept {
         auto rightGrid = FindChildGridInColumn(rootGrid, 3);
         if (!rightGrid || rightGrid.ColumnDefinitions().Size() < 4) return false;
 
-        // Append a new Auto column at the far right of PlayerActionControl's action bar.
-        const int newCol = static_cast<int>(rightGrid.ColumnDefinitions().Size());
+        // Insert "词" at Column 3 (between Volume and Playlist), shifting Playlist from Col 3 -> Col 4.
+        // Matching the native ~50.5px icon slot keeps every adjacent icon gap equal (~36-37px)
+        // regardless of playlist badge digit count (0 vs 1155).
+        constexpr int kInsertCol = 3;
+        double slotWidth = 50.5;
+        for (auto const& child : rightGrid.Children()) {
+            if (auto fe = child.try_as<FrameworkElement>()) {
+                const int col = Grid::GetColumn(fe);
+                if (col == 1 || col == 2) {
+                    const double aw = fe.ActualWidth();
+                    if (aw >= 42.0 && aw <= 58.0 && !std::isnan(aw)) slotWidth = aw;
+                }
+            }
+        }
+
         ColumnDefinition colDef;
         colDef.Width(GridLength{0.0, GridUnitType::Auto});
         rightGrid.ColumnDefinitions().Append(colDef);
 
+        for (auto const& child : rightGrid.Children()) {
+            if (auto fe = child.try_as<FrameworkElement>()) {
+                const int col = Grid::GetColumn(fe);
+                if (col >= kInsertCol) Grid::SetColumn(fe, col + 1);
+            }
+        }
+
         TextBlock glyph;
         glyph.Text(L"词");
-        glyph.FontSize(12.0);
+        glyph.FontSize(10.5);
+        glyph.Margin(Thickness{0.0, -0.5, 0.0, 0.0});
         glyph.HorizontalAlignment(HorizontalAlignment::Center);
         glyph.VerticalAlignment(VerticalAlignment::Center);
 
         Border badge;
-        badge.Width(21.0);
-        badge.Height(21.0);
-        badge.CornerRadius(CornerRadius{3.0, 3.0, 3.0, 3.0});
-        badge.BorderThickness(Thickness{1.2, 1.2, 1.2, 1.2});
+        badge.Width(17.0);
+        badge.Height(17.0);
+        badge.CornerRadius(CornerRadius{2.5, 2.5, 2.5, 2.5});
+        badge.BorderThickness(Thickness{1.0, 1.0, 1.0, 1.0});
         badge.Child(glyph);
 
         Button btn;
         btn.Name(kBottomBtnName);
-        btn.Width(34.0);
-        btn.Height(34.0);
+        btn.Width(slotWidth);
+        btn.Height(36.0);
         btn.Padding(Thickness{0, 0, 0, 0});
-        btn.Margin(Thickness{12.0, 0.0, 4.0, 0.0});
+        btn.Margin(Thickness{0.0, 0.0, 0.0, 0.0});
         btn.Background(SolidColorBrush(Color{0, 0, 0, 0}));
         btn.BorderThickness(Thickness{0, 0, 0, 0});
         btn.HorizontalAlignment(HorizontalAlignment::Center);
@@ -192,7 +213,7 @@ bool TryAttachBottomButtonOnUiThread() noexcept {
 
         btn.Click([](IInspectable const&, RoutedEventArgs const&) { ToggleDesktopLyricEnabled(); });
 
-        Grid::SetColumn(btn, newCol);
+        Grid::SetColumn(btn, kInsertCol);
         rightGrid.Children().Append(btn);
         NcmDesktopLyricCounters[9].store(1, std::memory_order_relaxed);
         return true;
