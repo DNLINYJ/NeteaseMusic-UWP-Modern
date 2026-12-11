@@ -292,15 +292,18 @@ void CustomizeOthersLoginPanel(DependencyObject const& root) {
 }
 
 struct SmsUiState {
+    // Native XAML controls are RCW-pegged by PhoneLoginView (safe as weak_ref).
     weak_ref<TextBox> phoneBox;
     weak_ref<PasswordBox> passwordBox;
     weak_ref<FrameworkElement> resetFe;
-    weak_ref<Border> smsRow;
-    weak_ref<TextBox> smsCodeBox;
-    weak_ref<Button> sendBtn;
-    weak_ref<Button> toggleBtn;
-    weak_ref<TextBlock> toggleText;
-    weak_ref<TextBlock> statusText;
+    // Injected native-created controls (especially sealed leaf types like Border/TextBlock)
+    // must keep a strong ref so DXaml does not unpeg their COM peers while the view is open.
+    // Owned only by toggleBtn's Click/Unloaded delegates and cleared in Unloaded (zero cycles).
+    Border smsRow{nullptr};
+    TextBox smsCodeBox{nullptr};
+    Button sendBtn{nullptr};
+    TextBlock toggleText{nullptr};
+    TextBlock statusText{nullptr};
     bool smsMode{false};
     std::atomic<bool> unloaded{false};
     std::atomic<std::uint64_t> sendGen{0};
@@ -309,10 +312,10 @@ struct SmsUiState {
 
 void SyncSmsCodeToPasswordBox(std::shared_ptr<SmsUiState> const& st) noexcept {
     try {
-        if (!st || !st->smsMode) return;
+        if (!st || st->unloaded.load() || !st->smsMode) return;
         auto phoneBox = st->phoneBox.get();
         auto pwdBox = st->passwordBox.get();
-        auto smsBox = st->smsCodeBox.get();
+        auto const& smsBox = st->smsCodeBox;
         if (!phoneBox || !pwdBox || !smsBox) return;
         std::wstring codeDigits;
         for (wchar_t c : std::wstring(smsBox.Text())) {
@@ -334,27 +337,27 @@ fire_and_forget SendSmsAndCountdown(std::shared_ptr<SmsUiState> st, std::uint64_
     auto result = ncm::SendSmsCaptchaSync(phone, L"86");
     co_await ui;
     if (st->unloaded.load() || st->sendGen.load() != gen) co_return;
-    if (auto status = st->statusText.get()) {
-        status.Text(hstring(result.message));
+    if (st->statusText) {
+        st->statusText.Text(hstring(result.message));
         const bool ok = result.httpStatus >= 200 && result.httpStatus < 300 && result.bizCode == 200;
-        status.Foreground(
+        st->statusText.Foreground(
             SolidColorBrush(ok ? ColorHelper::FromArgb(255, 46, 139, 87) : ColorHelper::FromArgb(255, 198, 47, 47)));
-        status.Visibility(Visibility::Visible);
+        st->statusText.Visibility(Visibility::Visible);
     }
     if (result.httpStatus >= 200 && result.httpStatus < 300 && result.bizCode == 200) {
         for (int sec = 60; sec > 0; --sec) {
             if (st->unloaded.load() || st->sendGen.load() != gen) co_return;
-            if (auto btn = st->sendBtn.get()) {
-                btn.Content(box_value(hstring(std::to_wstring(sec) + L"s后重发")));
+            if (st->sendBtn) {
+                st->sendBtn.Content(box_value(hstring(std::to_wstring(sec) + L"s后重发")));
             }
             co_await resume_after(std::chrono::seconds(1));
             co_await ui;
         }
     }
     if (st->unloaded.load() || st->sendGen.load() != gen) co_return;
-    if (auto btn = st->sendBtn.get()) {
-        btn.Content(box_value(L"获取验证码"));
-        btn.IsEnabled(true);
+    if (st->sendBtn) {
+        st->sendBtn.Content(box_value(L"获取验证码"));
+        st->sendBtn.IsEnabled(true);
     }
 }
 
@@ -570,23 +573,23 @@ void CustomizePhoneLoginView(DependencyObject const& root) {
     }
     if (!insertedToggle) return;
 
-    st->smsRow = make_weak(smsRow);
-    st->smsCodeBox = make_weak(smsBox);
-    st->sendBtn = make_weak(sendBtn);
-    st->toggleBtn = make_weak(toggleBtn);
-    st->toggleText = make_weak(toggleText);
-    st->statusText = make_weak(statusText);
+    st->smsRow = smsRow;
+    st->smsCodeBox = smsBox;
+    st->sendBtn = sendBtn;
+    st->toggleText = toggleText;
+    st->statusText = statusText;
 
-    // SmsUiState holds only weak_ref handles to XAML elements, so owning shared_ptr in
-    // our injected controls' delegates is acyclic and keeps state alive until unload.
+    // toggleBtn's Click/Unloaded delegates own st; child controls (smsBox/sendBtn/phoneBox)
+    // capture weak_ptr so there is no reference cycle, and Unloaded releases all UI refs.
     std::weak_ptr<SmsUiState> weak = st;
-    toggleBtn.Click([st](auto const&, auto const&) noexcept {
+    toggleBtn.Click([st, weak](auto const&, auto const&) noexcept {
         try {
+            if (st->unloaded.load()) return;
             st->smsMode = !st->smsMode;
             NcmLoginUiCounters[5].fetch_add(1, std::memory_order_relaxed);
             ncm::ClearPendingSmsLogin();
-            if (auto lbl = st->toggleText.get()) {
-                lbl.Text(st->smsMode ? L"改用密码登录" : L"短信验证码登录");
+            if (st->toggleText) {
+                st->toggleText.Text(st->smsMode ? L"改用密码登录" : L"短信验证码登录");
             }
             if (auto reset = st->resetFe.get()) {
                 reset.Visibility(st->smsMode ? Visibility::Collapsed : Visibility::Visible);
@@ -595,21 +598,23 @@ void CustomizePhoneLoginView(DependencyObject const& root) {
                 pwd.Password(L"");
                 pwd.Visibility(st->smsMode ? Visibility::Collapsed : Visibility::Visible);
             }
-            if (auto row = st->smsRow.get()) {
-                row.Visibility(st->smsMode ? Visibility::Visible : Visibility::Collapsed);
+            if (st->smsRow) {
+                st->smsRow.Visibility(st->smsMode ? Visibility::Visible : Visibility::Collapsed);
             }
-            if (auto status = st->statusText.get()) {
-                status.Visibility(Visibility::Collapsed);
-                status.Text(L"");
+            if (st->statusText) {
+                st->statusText.Visibility(Visibility::Collapsed);
+                st->statusText.Text(L"");
             }
-            if (auto box = st->smsCodeBox.get()) {
-                box.Text(L"");
+            if (st->smsCodeBox) {
+                st->smsCodeBox.Text(L"");
                 if (st->smsMode) {
-                    auto weakBox = st->smsCodeBox;
                     try {
-                        box.Dispatcher().RunAsync(CoreDispatcherPriority::Low, [weakBox]() noexcept {
+                        st->smsCodeBox.Dispatcher().RunAsync(CoreDispatcherPriority::Low, [weak]() noexcept {
                             try {
-                                if (auto liveBox = weakBox.get()) liveBox.Focus(FocusState::Programmatic);
+                                if (auto live = weak.lock();
+                                    live && !live->unloaded.load() && live->smsMode && live->smsCodeBox) {
+                                    live->smsCodeBox.Focus(FocusState::Programmatic);
+                                }
                             } catch (...) {}
                         });
                     } catch (...) {}
@@ -620,23 +625,26 @@ void CustomizePhoneLoginView(DependencyObject const& root) {
         }
     });
 
-    smsBox.TextChanged([st](auto const&, auto const&) noexcept { SyncSmsCodeToPasswordBox(st); });
+    smsBox.TextChanged([weak](auto const&, auto const&) noexcept {
+        if (auto live = weak.lock()) SyncSmsCodeToPasswordBox(live);
+    });
 
     st->phoneChangedToken = phoneBox.TextChanged([weak](auto const&, auto const&) noexcept {
         if (auto live = weak.lock()) SyncSmsCodeToPasswordBox(live);
     });
 
-    sendBtn.Click([st](auto const&, auto const&) noexcept {
+    sendBtn.Click([weak](auto const&, auto const&) noexcept {
+        auto live = weak.lock();
+        if (!live || live->unloaded.load()) return;
         try {
-            auto phoneBox = st->phoneBox.get();
-            auto sendBtn = st->sendBtn.get();
-            if (!phoneBox || !sendBtn) return;
+            auto phoneBox = live->phoneBox.get();
+            if (!phoneBox || !live->sendBtn) return;
             auto phone = std::wstring(phoneBox.Text());
             NcmLoginUiCounters[6].fetch_add(1, std::memory_order_relaxed);
-            sendBtn.IsEnabled(false);
-            sendBtn.Content(box_value(L"发送中…"));
-            auto gen = st->sendGen.fetch_add(1, std::memory_order_relaxed) + 1;
-            SendSmsAndCountdown(st, gen, std::move(phone));
+            live->sendBtn.IsEnabled(false);
+            live->sendBtn.Content(box_value(L"发送中…"));
+            auto gen = live->sendGen.fetch_add(1, std::memory_order_relaxed) + 1;
+            SendSmsAndCountdown(live, gen, std::move(phone));
         } catch (...) {
             NcmLoginUiCounters[7].fetch_add(1, std::memory_order_relaxed);
         }
@@ -649,6 +657,11 @@ void CustomizePhoneLoginView(DependencyObject const& root) {
         try {
             if (auto pb = st->phoneBox.get()) pb.TextChanged(st->phoneChangedToken);
         } catch (...) {}
+        st->smsRow = nullptr;
+        st->smsCodeBox = nullptr;
+        st->sendBtn = nullptr;
+        st->toggleText = nullptr;
+        st->statusText = nullptr;
     });
 
     NcmLoginUiCounters[4].fetch_add(1, std::memory_order_relaxed);
