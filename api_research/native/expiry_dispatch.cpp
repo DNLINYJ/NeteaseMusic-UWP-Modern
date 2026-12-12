@@ -48,7 +48,7 @@ SendOperation CompletedSend(HttpResponseMessage response) {
 SendOperation ObserveRead(SendOperation original, HttpRequestMessage sentRequest, HttpRequestMessage preparedSource,
                           std::wstring identity, std::uint64_t epoch, std::wstring userAgent,
                           std::shared_ptr<ProgressLifetime> lifetime, ncm::LoginOperation loginOp,
-                          ncm::CommentOperation comment, ncm::SongWriteOperation songWrite) {
+                          ncm::CommentOperation comment, ncm::SongWriteOperation songWrite, bool dailyDislike) {
     auto cancel = co_await get_cancellation_token();
     cancel.callback([original]() noexcept {
         try {
@@ -97,6 +97,10 @@ SendOperation ObserveRead(SendOperation original, HttpRequestMessage sentRequest
                     ncm::CheckSongWriteVerificationOffer(response, envelope, epoch, preparedSource);
             },
             preparedSource);
+        co_return response;
+    }
+    if (dailyDislike) {
+        ncm::NormalizeDailyRecommendDislikeResponse(sentRequest, response, epoch);
         co_return response;
     }
     ncm::ExpiryRecoveryCallbacks callbacks;
@@ -182,9 +186,12 @@ extern "C" __declspec(dllexport) HRESULT __stdcall NcmSendWithRecovery(void* sel
         auto songWrite = (loginOp == ncm::LoginOperation::None && comment == ncm::CommentOperation::None)
                              ? ncm::IdentifySongWriteRequest(request)
                              : ncm::SongWriteOperation::None;
+        const bool dailyDislike = (loginOp == ncm::LoginOperation::None && comment == ncm::CommentOperation::None &&
+                                   songWrite == ncm::SongWriteOperation::None) &&
+                                  ncm::IsDailyRecommendDislikeRequest(request);
         std::wstring identity;
         if (loginOp == ncm::LoginOperation::None && comment == ncm::CommentOperation::None &&
-            songWrite == ncm::SongWriteOperation::None) {
+            songWrite == ncm::SongWriteOperation::None && !dailyDislike) {
             if (!ncm::IsRecoverableRead(request)) return hr;
             identity = ncm::CaptureExpirySession(epoch);
             if (identity.empty()) return hr;
@@ -197,14 +204,14 @@ extern "C" __declspec(dllexport) HRESULT __stdcall NcmSendWithRecovery(void* sel
         if (headers.HasKey(L"User-Agent")) userAgent = headers.Lookup(L"User-Agent");
         auto lifetime = std::make_shared<ProgressLifetime>();
         auto wrapped = ObserveRead(operation, request, preparedSource, std::move(identity), epoch, std::move(userAgent),
-                                   lifetime, loginOp, comment, songWrite);
+                                   lifetime, loginOp, comment, songWrite, dailyDislike);
         if (wrapped.Status() == AsyncStatus::Error && operation.Status() != AsyncStatus::Error) return hr;
         lifetime->bind(wrapped);
         auto oldReference = static_cast<::IUnknown*>(*output);
         *output = detach_abi(wrapped);
         oldReference->Release();
         if (loginOp == ncm::LoginOperation::None && comment == ncm::CommentOperation::None &&
-            songWrite == ncm::SongWriteOperation::None)
+            songWrite == ncm::SongWriteOperation::None && !dailyDislike)
             ++NcmExpiryCounters[10];
     } catch (...) {
         ++NcmExpiryCounters[15];

@@ -254,9 +254,74 @@ int main() {
                   "playlist fetched track pic exact");
         }
 
+        // 10. Daily recommend dislike request matching, EAPI form parsing, and response stabilization.
+        {
+            HttpRequestMessage dislikeReq(HttpMethod::Post(),
+                                          Uri(L"https://music.163.com/eapi/v1/discovery/recommend/dislike"));
+            auto dislikeForm = MakeEapiForm(
+                L"/api/v1/discovery/recommend/dislike",
+                LR"({"resType":4,"resId":3447540664,"limit":null,"e_r":true,"header":"{\"os\":\"uwp\",\"appver\":\"1.4.1\",\"MUSIC_U\":\"tok123\"}"})");
+            dislikeReq.Content(HttpBufferContent(
+                CryptographicBuffer::ConvertStringToBinary(hstring(dislikeForm), BinaryStringEncoding::Utf8)));
+            Check(ncm::IsDailyRecommendDislikeRequest(dislikeReq), "dislike URI matched");
+
+            HttpRequestMessage dislikeGet(HttpMethod::Get(),
+                                          Uri(L"https://music.163.com/eapi/v1/discovery/recommend/dislike"));
+            Check(!ncm::IsDailyRecommendDislikeRequest(dislikeGet), "GET dislike rejected");
+            Check(!ncm::IsDailyRecommendDislikeRequest(req), "songs URI not matched as dislike");
+
+            auto parsed = ncm::ParseDailyDislikeEapiForm(dislikeForm);
+            Check(parsed.has_value(), "ParseDailyDislikeEapiForm succeeded");
+            Check(parsed->resType == 4 && parsed->resId == 3447540664LL, "dislike resType & resId");
+            Check(parsed->wantsEncrypted == true && parsed->stringHeader, "dislike e_r & stringHeader");
+            Check(parsed->cookieHeader.find(L"MUSIC_U=tok123") != std::wstring::npos, "dislike cookie extracted");
+
+            // Non-song dislike (e.g. resType=1) parses cleanly with resType != 4.
+            auto nonSongForm = MakeEapiForm(L"/api/v1/discovery/recommend/dislike",
+                                            LR"({"resType":1,"resId":999,"e_r":false,"header":{"os":"uwp"}})");
+            auto nonSong = ncm::ParseDailyDislikeEapiForm(nonSongForm);
+            Check(nonSong.has_value() && nonSong->resType == 1 && nonSong->wantsEncrypted == false &&
+                      !nonSong->stringHeader,
+                  "non-song dislike parsed");
+
+            // Wrong signed route rejected.
+            Check(!ncm::ParseDailyDislikeEapiForm(formTrue).has_value(), "wrong route rejected");
+
+            // BuildDailyDislikeResponseJson removes disliked IDs, preserves order + 18-digit picIds,
+            // and formats output as RecommendDislikeResponse<Song> ({"code":200,"data":[...]}).
+            std::wstring todayRec = LR"({
+                "code": 200,
+                "recommend": [
+                    {"id": 3447540664, "name": "Disliked Song", "album": {"id": 1, "pic": 109951174102570642, "picUrl": "https://p2.music.126.net/a/109951174102570642.jpg"}},
+                    {"id": 3447540665, "name": "Kept Song 1", "album": {"id": 2, "pic": 109951174102570647, "picUrl": "https://p2.music.126.net/b/109951174102570647.jpg"}},
+                    {"id": 3447540666, "name": "Kept Song 2", "album": {"id": 3, "pic": 109951174102570649, "picUrl": "https://p2.music.126.net/c/109951174102570649.jpg"}}
+                ]
+            })";
+            std::wstring updatedRec;
+            auto dislikeJson = ncm::BuildDailyDislikeResponseJson(todayRec, {3447540664LL}, &updatedRec);
+            Check(dislikeJson.has_value(), "BuildDailyDislikeResponseJson succeeded");
+            auto dObj = JsonObject::Parse(hstring(*dislikeJson));
+            Check(dObj.GetNamedNumber(L"code") == 200, "dislike resp code 200");
+            Check(!dObj.HasKey(L"recommend") && dObj.HasKey(L"data"), "dislike resp uses data key");
+            auto dArr = dObj.GetNamedArray(L"data");
+            Check(dArr.Size() == 2, "dislike resp has 2 remaining songs");
+            Check(static_cast<std::int64_t>(dArr.GetObjectAt(0).GetNamedNumber(L"id")) == 3447540665LL &&
+                      static_cast<std::int64_t>(dArr.GetObjectAt(1).GetNamedNumber(L"id")) == 3447540666LL,
+                  "remaining songs preserve exact order");
+            Check(dislikeJson->find(L"\"pic\":109951174102570647") != std::wstring::npos &&
+                      dislikeJson->find(L"\"pic\":109951174102570649") != std::wstring::npos,
+                  "dislike resp preserves exact 18-digit picId");
+            auto uObj = JsonObject::Parse(hstring(updatedRec));
+            Check(uObj.GetNamedArray(L"recommend").Size() == 2, "updated recommend json synced");
+
+            // Disliking every remaining song returns nullopt rather than blanking the UI with [].
+            Check(!ncm::BuildDailyDislikeResponseJson(todayRec, {3447540664LL, 3447540665LL, 3447540666LL}).has_value(),
+                  "empty filtered dislike returns nullopt");
+        }
+
         std::cout << "PASS: daily_history rollover, validation, recent parse, v3->v1 conversion + privilege backfill, "
                      "date merge, account scope, atomic local archive + pruning, EAPI e_r detection, 64-bit picId "
-                     "lossless preservation + healing + playlist cover preservation\n";
+                     "lossless preservation + healing + playlist cover preservation, dislike response stabilization\n";
         return 0;
     } catch (hresult_error const& e) {
         std::cerr << "HRESULT 0x" << std::hex << static_cast<unsigned>(e.code()) << " " << to_string(e.message())

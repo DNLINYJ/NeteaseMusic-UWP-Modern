@@ -9,6 +9,7 @@
 #include <algorithm>
 #include <chrono>
 #include <cmath>
+#include <cwctype>
 #include <map>
 #include <mutex>
 #include <set>
@@ -20,6 +21,7 @@
 #include <winrt/Windows.Storage.h>
 #include <winrt/Windows.Storage.Streams.h>
 #include <winrt/Windows.System.Threading.h>
+#include <winrt/Windows.Web.Http.Filters.h>
 #include <winrt/Windows.Web.Http.Headers.h>
 
 extern "C" std::uint64_t NcmAuthEpoch() noexcept;
@@ -35,9 +37,15 @@ using namespace Windows::Security::Cryptography::Core;
 using namespace Windows::Storage::Streams;
 using namespace Windows::System::Threading;
 using namespace Windows::Web::Http;
+using namespace Windows::Web::Http::Filters;
 
 constexpr wchar_t DailyRecommendPath[] = L"/eapi/v1/discovery/recommend/songs";
 constexpr wchar_t DailyRecommendSignPath[] = L"/api/v1/discovery/recommend/songs";
+constexpr wchar_t DailyDislikePath[] = L"/eapi/v1/discovery/recommend/dislike";
+constexpr wchar_t DailyDislikeSignPath[] = L"/api/v1/discovery/recommend/dislike";
+constexpr wchar_t EapiSeparator[] = L"-36cd479b6b5-";
+constexpr std::int64_t DailyDislikeSongType = 4;
+constexpr std::size_t MaxDislikeFormBytes = 256 * 1024;
 constexpr std::uint64_t CloudRecentCacheSeconds = 10ULL * 60;
 constexpr std::size_t MaxArchiveBytes = 4 * 1024 * 1024;
 constexpr std::size_t MaxLocalArchiveFiles = 60;
@@ -339,6 +347,9 @@ struct DailyHistoryState {
     std::wstring selectedDate;
     bool selectedIsCloud{};
     std::wstring preparedV1Json;
+    std::wstring lastTodayDate;
+    std::wstring lastTodayRecommendJson;
+    std::set<std::int64_t> dislikedSongIds;
     bool cloudLoaded{};
     bool cloudLoading{};
     std::uint64_t cloudFetchedUtcSec{};
@@ -398,6 +409,142 @@ std::wstring BackfillMissingPrivileges(std::wstring const& detailJson, std::wstr
     } catch (...) {
         return {};
     }
+}
+
+IBuffer Utf8Buffer(std::wstring_view text) {
+    return CryptographicBuffer::ConvertStringToBinary(hstring(text), BinaryStringEncoding::Utf8);
+}
+
+CryptographicKey EapiCryptKey() {
+    return SymmetricKeyAlgorithmProvider::OpenAlgorithm(SymmetricAlgorithmNames::AesEcbPkcs7())
+        .CreateSymmetricKey(Utf8Buffer(L"e82ckenh8dichen8"));
+}
+
+std::wstring EapiDigestHex(std::wstring_view signPath, std::wstring_view serialized) {
+    auto md5 = HashAlgorithmProvider::OpenAlgorithm(HashAlgorithmNames::Md5());
+    std::wstring signedText;
+    signedText.reserve(signPath.size() + serialized.size() + 32);
+    signedText.append(L"nobody");
+    signedText.append(signPath);
+    signedText.append(L"use");
+    signedText.append(serialized);
+    signedText.append(L"md5forencrypt");
+    return std::wstring(CryptographicBuffer::EncodeToHexString(md5.HashData(Utf8Buffer(signedText))));
+}
+
+std::wstring BuildEapiForm(std::wstring_view signPath, std::wstring_view serialized) {
+    std::wstring plain;
+    plain.reserve(signPath.size() + serialized.size() + 80);
+    plain.append(signPath);
+    plain.append(EapiSeparator);
+    plain.append(serialized);
+    plain.append(EapiSeparator);
+    plain.append(EapiDigestHex(signPath, serialized));
+    auto hex = CryptographicBuffer::EncodeToHexString(
+        CryptographicEngine::Encrypt(EapiCryptKey(), Utf8Buffer(plain), nullptr));
+    return L"params=" + std::wstring(hex);
+}
+
+template <class Op> auto WaitBounded(Op const& op, std::chrono::seconds timeout) {
+    if (op.wait_for(timeout) == AsyncStatus::Started) {
+        op.Cancel();
+        throw hresult_error(HRESULT_FROM_WIN32(ERROR_TIMEOUT));
+    }
+    return op.get();
+}
+
+std::wstring MergeDislikeCookieHeaders(std::wstring const& headerCookies, std::wstring const& sessionCookies) {
+    ncm::CookiePairs merged;
+    if (!headerCookies.empty()) {
+        try {
+            merged = ncm::ParseCookieHeader(headerCookies);
+        } catch (...) {}
+    }
+    if (!sessionCookies.empty()) {
+        try {
+            for (auto const& [name, value] : ncm::ParseCookieHeader(sessionCookies)) {
+                if (name == L"MUSIC_A" || name == L"MUSIC_R_U") continue;
+                merged.insert_or_assign(name, value);
+            }
+        } catch (...) {}
+    }
+    std::wstring result;
+    for (auto const& [name, value] : merged) {
+        if (name == L"MUSIC_A" || name == L"MUSIC_R_U") continue;
+        if (value.find_first_of(L";\r\n") != value.npos) continue;
+        if (!result.empty()) result += L"; ";
+        result += name + L"=" + value;
+    }
+    return result;
+}
+
+std::optional<std::wstring> FetchFreshTodayRecommendJson(HttpRequestMessage const& originalRequest,
+                                                         ncm::DailyDislikeRequestInfo const& info,
+                                                         std::wstring const& sessionCookieHeader) noexcept {
+    try {
+        JsonObject payload;
+        payload.Insert(L"e_r", JsonValue::CreateBooleanValue(false));
+        JsonObject headerObj;
+        if (!info.headerJson.empty()) {
+            JsonObject parsed{nullptr};
+            if (JsonObject::TryParse(hstring(info.headerJson), parsed)) headerObj = parsed;
+        }
+        if (!sessionCookieHeader.empty()) {
+            try {
+                auto sessionPairs = ncm::ParseCookieHeader(sessionCookieHeader);
+                if (auto it = sessionPairs.find(L"MUSIC_U"); it != sessionPairs.end() && !it->second.empty())
+                    headerObj.SetNamedValue(L"MUSIC_U", JsonValue::CreateStringValue(hstring(it->second)));
+                if (auto it = sessionPairs.find(L"__csrf"); it != sessionPairs.end() && !it->second.empty())
+                    headerObj.SetNamedValue(L"__csrf", JsonValue::CreateStringValue(hstring(it->second)));
+            } catch (...) {}
+        }
+        if (headerObj.HasKey(L"requestId")) {
+            auto guid = std::wstring(to_hstring(GuidHelper::CreateNewGuid()));
+            if (guid.size() == 38 && guid.front() == L'{') guid = guid.substr(1, 36);
+            headerObj.SetNamedValue(L"requestId", JsonValue::CreateStringValue(hstring(guid)));
+        }
+        if (info.stringHeader)
+            payload.Insert(L"header", JsonValue::CreateStringValue(headerObj.Stringify()));
+        else
+            payload.Insert(L"header", headerObj);
+        auto form = BuildEapiForm(DailyRecommendSignPath, std::wstring(payload.Stringify()));
+
+        HttpRequestMessage req(HttpMethod::Post(), Uri(L"https://music.163.com/eapi/v1/discovery/recommend/songs"));
+        HttpBufferContent content(Utf8Buffer(form));
+        content.Headers().ContentType(Headers::HttpMediaTypeHeaderValue(L"application/x-www-form-urlencoded"));
+        req.Content(content);
+        for (auto key : {L"Accept", L"Accept-Language", L"User-Agent"}) {
+            if (originalRequest.Headers().HasKey(key))
+                req.Headers().TryAppendWithoutValidation(key, originalRequest.Headers().Lookup(key));
+        }
+        auto cookie = MergeDislikeCookieHeaders(info.cookieHeader, sessionCookieHeader);
+        if (!cookie.empty()) req.Headers().TryAppendWithoutValidation(L"Cookie", hstring(cookie));
+
+        HttpBaseProtocolFilter filter;
+        filter.AllowAutoRedirect(false);
+        filter.CookieUsageBehavior(HttpCookieUsageBehavior::NoCookies);
+        filter.CacheControl().ReadBehavior(HttpCacheReadBehavior::NoCache);
+        filter.CacheControl().WriteBehavior(HttpCacheWriteBehavior::NoCache);
+        HttpClient client(filter);
+        auto resp = WaitBounded(client.SendRequestAsync(req, HttpCompletionOption::ResponseContentRead),
+                                std::chrono::seconds(10));
+        if (!resp || static_cast<unsigned>(resp.StatusCode()) != 200 || !resp.Content()) return std::nullopt;
+        auto buf = WaitBounded(resp.Content().ReadAsBufferAsync(), std::chrono::seconds(10));
+        if (!buf || buf.Length() == 0 || buf.Length() > MaxArchiveBytes) return std::nullopt;
+        bool wasEncrypted = false;
+        auto rawJson = ncm::DecodeEapiResponseRaw(buf, wasEncrypted);
+        if (!ValidateV1RecommendJson(rawJson)) return std::nullopt;
+        return rawJson;
+    } catch (...) {
+        return std::nullopt;
+    }
+}
+
+void ReplaceResponseJsonBody(HttpResponseMessage const& response, std::wstring_view json, bool encrypted) {
+    auto encoded = ncm::EncodeEapiResponseRaw(json, encrypted);
+    HttpBufferContent content(encoded);
+    content.Headers().ContentType(Headers::HttpMediaTypeHeaderValue(L"application/json"));
+    response.Content(content);
 }
 
 } // namespace
@@ -658,6 +805,120 @@ std::wstring ExtractAccountScopeIdFromUserSettingsJson(std::wstring_view account
     return id > 0 ? std::to_wstring(id) : L"";
 }
 
+std::optional<DailyDislikeRequestInfo> ParseDailyDislikeEapiForm(std::wstring_view form) noexcept {
+    try {
+        if (form.empty() || form.size() > MaxDislikeFormBytes) return std::nullopt;
+        std::size_t pos = form.find(L"params=");
+        while (pos != std::wstring_view::npos && pos > 0 && form[pos - 1] != L'&') {
+            pos = form.find(L"params=", pos + 7);
+        }
+        if (pos == std::wstring_view::npos) return std::nullopt;
+        pos += 7;
+        auto end = form.find(L'&', pos);
+        auto rawParam = form.substr(pos, end == std::wstring_view::npos ? end : end - pos);
+        auto encoded = Uri::UnescapeComponent(hstring(rawParam));
+        auto decrypted =
+            CryptographicEngine::Decrypt(EapiCryptKey(), CryptographicBuffer::DecodeFromHexString(encoded), nullptr);
+        std::wstring plain(CryptographicBuffer::ConvertBinaryToString(BinaryStringEncoding::Utf8, decrypted));
+        const std::wstring sep(EapiSeparator);
+        auto first = plain.find(sep);
+        auto last = plain.rfind(sep);
+        if (first == std::wstring::npos || first == last || plain.substr(0, first) != DailyDislikeSignPath)
+            return std::nullopt;
+        auto payload = plain.substr(first + sep.size(), last - first - sep.size());
+        auto gotDigest = plain.substr(last + sep.size());
+        auto expectedDigest = EapiDigestHex(DailyDislikeSignPath, payload);
+        if (gotDigest.size() != expectedDigest.size() ||
+            !std::equal(gotDigest.begin(), gotDigest.end(), expectedDigest.begin(),
+                        [](wchar_t a, wchar_t b) { return towlower(a) == towlower(b); }))
+            return std::nullopt;
+
+        JsonObject data{nullptr};
+        if (!JsonObject::TryParse(hstring(payload), data)) return std::nullopt;
+        DailyDislikeRequestInfo info;
+        info.resType = SafeInt64(data, L"resType", -1);
+        info.resId = SafeInt64(data, L"resId", 0);
+        if (data.HasKey(L"e_r")) {
+            auto erVal = data.GetNamedValue(L"e_r");
+            if (erVal.ValueType() == JsonValueType::Boolean)
+                info.wantsEncrypted = erVal.GetBoolean();
+            else if (erVal.ValueType() == JsonValueType::String) {
+                auto s = std::wstring(erVal.GetString());
+                if (s == L"true")
+                    info.wantsEncrypted = true;
+                else if (s == L"false")
+                    info.wantsEncrypted = false;
+            }
+        }
+        if (data.HasKey(L"header")) {
+            auto field = data.GetNamedValue(L"header");
+            JsonObject headerObj{nullptr};
+            if (field.ValueType() == JsonValueType::String) {
+                info.stringHeader = true;
+                info.headerJson = std::wstring(field.GetString());
+                JsonObject::TryParse(field.GetString(), headerObj);
+            } else if (field.ValueType() == JsonValueType::Object) {
+                info.stringHeader = false;
+                headerObj = field.GetObject();
+                info.headerJson = std::wstring(headerObj.Stringify());
+            }
+            if (headerObj) {
+                std::wstring cookie;
+                for (auto const& kv : headerObj) {
+                    if (kv.Value().ValueType() == JsonValueType::Null) continue;
+                    auto raw = kv.Value().ValueType() == JsonValueType::String ? std::wstring(kv.Value().GetString())
+                                                                               : std::wstring(kv.Value().Stringify());
+                    if (raw.empty() || raw.find_first_of(L";\r\n") != raw.npos) continue;
+                    if (!cookie.empty()) cookie += L"; ";
+                    cookie += std::wstring(kv.Key()) + L"=" + raw;
+                }
+                if (!cookie.empty()) {
+                    (void)ParseCookieHeader(cookie);
+                    info.cookieHeader = std::move(cookie);
+                }
+            }
+        }
+        return info;
+    } catch (...) {
+        return std::nullopt;
+    }
+}
+
+std::optional<std::wstring> BuildDailyDislikeResponseJson(std::wstring_view recommendJson,
+                                                          std::set<std::int64_t> const& excludedIds,
+                                                          std::wstring* updatedRecommendJsonOut) noexcept {
+    try {
+        JsonObject root{nullptr};
+        if (!TryParseJsonPreservingInt64(recommendJson, root)) return std::nullopt;
+        if (SafeInt64(root, L"code", 0) != 200) return std::nullopt;
+        if (!root.HasKey(L"recommend") || root.GetNamedValue(L"recommend").ValueType() != JsonValueType::Array)
+            return std::nullopt;
+        RepairRoundedPicIdsInJsonObject(root);
+
+        JsonArray filtered;
+        for (auto const& entry : root.GetNamedArray(L"recommend")) {
+            if (entry.ValueType() == JsonValueType::Object) {
+                auto id = SafeInt64(entry.GetObject(), L"id", 0);
+                if (id > 0 && excludedIds.contains(id)) continue;
+            }
+            filtered.Append(entry);
+        }
+        if (filtered.Size() == 0) return std::nullopt;
+
+        JsonObject out;
+        out.Insert(L"code", JsonValue::CreateNumberValue(200));
+        if (updatedRecommendJsonOut) {
+            out.Insert(L"recommend", filtered);
+            *updatedRecommendJsonOut = StringifyJsonPreservingInt64(out);
+            out.Remove(L"recommend");
+        }
+        out.Insert(L"data", filtered);
+        return StringifyJsonPreservingInt64(out);
+    } catch (...) {
+        return std::nullopt;
+    }
+}
+
 bool SaveLocalDailyArchiveFile(std::wstring const& directory, std::wstring const& date, std::wstring const& jsonUtf16,
                                std::size_t maxFiles) {
     if (directory.empty() || !IsValidHistoryDate(date) || jsonUtf16.empty() || !ValidateV1RecommendJson(jsonUtf16))
@@ -751,6 +1012,21 @@ bool IsDailyRecommendRequest(HttpRequestMessage const& request) noexcept {
     }
 }
 
+bool IsDailyRecommendDislikeRequest(HttpRequestMessage const& request) noexcept {
+    try {
+        if (!request || !request.RequestUri() || request.Method().Method() != L"POST") return false;
+        auto uri = request.RequestUri();
+        if (uri.SchemeName() != L"https" || uri.Host() != L"music.163.com" || uri.Port() != 443 ||
+            !uri.UserName().empty() || !uri.Password().empty() || !uri.Query().empty() || !uri.Fragment().empty() ||
+            uri.Path() != DailyDislikePath)
+            return false;
+        auto content = request.Content();
+        return content && get_class_name(content) == L"Windows.Web.Http.HttpBufferContent";
+    } catch (...) {
+        return false;
+    }
+}
+
 HttpResponseMessage TryServeDailyHistoryRequest(HttpRequestMessage const& request, std::uint64_t epoch) noexcept {
     try {
         if (!IsDailyRecommendRequest(request) || epoch != NcmAuthEpoch()) return nullptr;
@@ -804,6 +1080,11 @@ void ObserveDailyRecommendTodayResponse(HttpResponseMessage const& response, std
             if (g_state.epoch != epoch || g_state.scopeHash != session.accountScopeHash)
                 ResetStateLocked(epoch, session.accountScopeHash);
             g_state.lastObservedEncrypted = wasEncrypted;
+            if (g_state.lastTodayDate != today) {
+                g_state.lastTodayDate = today;
+                g_state.dislikedSongIds.clear();
+            }
+            g_state.lastTodayRecommendJson = jsonText;
             const auto nowUtc = UtcNowSeconds();
             if (!g_state.cloudLoading && (!g_state.cloudLoaded || nowUtc < g_state.cloudFetchedUtcSec ||
                                           (nowUtc - g_state.cloudFetchedUtcSec) >= CloudRecentCacheSeconds)) {
@@ -826,6 +1107,118 @@ void ObserveDailyRecommendTodayResponse(HttpResponseMessage const& response, std
         }
         if (shouldFetchCloud) RefreshDailyHistoryListAsync(epoch);
         ScheduleDailyHistoryUi(epoch);
+    } catch (...) {
+        ++NcmDailyHistoryCounters[9];
+    }
+}
+
+void NormalizeDailyRecommendDislikeResponse(HttpRequestMessage const& request, HttpResponseMessage const& response,
+                                            std::uint64_t epoch) noexcept {
+    try {
+        if (!request || !response || static_cast<unsigned>(response.StatusCode()) != 200 || epoch != NcmAuthEpoch())
+            return;
+        auto content = request.Content();
+        if (!content || get_class_name(content) != L"Windows.Web.Http.HttpBufferContent") return;
+        auto form = std::wstring(WaitBounded(content.ReadAsStringAsync(), std::chrono::seconds(5)));
+        auto info = ParseDailyDislikeEapiForm(form);
+        if (!info || info->resType != DailyDislikeSongType || info->resId <= 0) return;
+
+        auto bytes = ReadBoundedBody(response, static_cast<std::uint32_t>(MaxArchiveBytes));
+        if (!bytes || !bytes->Length()) return;
+        bool wasEncrypted = false;
+        auto rawResp = DecodeEapiResponseRaw(*bytes, wasEncrypted);
+        JsonObject respObj{nullptr};
+        if (!TryParseJsonPreservingInt64(rawResp, respObj) || SafeInt64(respObj, L"code", 0) != 200) return;
+
+        const bool wantsEncrypted = info->wantsEncrypted.value_or(wasEncrypted);
+        auto session = ReadSessionContext();
+        if (session.userToken.empty() || !NcmRefreshTokenAllowed(session.userToken)) return;
+        const auto today = DailyRecommendDateFromUtcSeconds(UtcNowSeconds());
+
+        std::wstring selectedDate;
+        std::wstring preparedV1Json;
+        std::wstring cachedTodayJson;
+        std::set<std::int64_t> dislikedIds;
+        {
+            std::lock_guard lock(g_mutex);
+            if (g_state.epoch != epoch || g_state.scopeHash != session.accountScopeHash)
+                ResetStateLocked(epoch, session.accountScopeHash);
+            selectedDate = g_state.selectedDate;
+            preparedV1Json = g_state.preparedV1Json;
+            if (selectedDate.empty()) {
+                if (g_state.lastTodayDate != today) {
+                    g_state.lastTodayDate = today;
+                    g_state.lastTodayRecommendJson.clear();
+                    g_state.dislikedSongIds.clear();
+                }
+                g_state.dislikedSongIds.insert(info->resId);
+                dislikedIds = g_state.dislikedSongIds;
+                cachedTodayJson = g_state.lastTodayRecommendJson;
+            }
+        }
+
+        // Historical daily recommend view: remove the disliked song from the historical list
+        // instead of letting the server's dislike payload clobber the selected date.
+        if (!selectedDate.empty() && !preparedV1Json.empty()) {
+            std::wstring updatedHistoryV1;
+            if (auto rewritten = BuildDailyDislikeResponseJson(preparedV1Json, {info->resId}, &updatedHistoryV1)) {
+                {
+                    std::lock_guard lock(g_mutex);
+                    if (g_state.epoch == epoch && g_state.scopeHash == session.accountScopeHash &&
+                        g_state.selectedDate == selectedDate) {
+                        g_state.preparedV1Json = std::move(updatedHistoryV1);
+                    }
+                }
+                ReplaceResponseJsonBody(response, *rewritten, wantsEncrypted);
+                ++NcmDailyHistoryCounters[6];
+            }
+            return;
+        }
+
+        // Today's daily recommend view: the legacy /eapi/v1/discovery/recommend/dislike
+        // endpoint returns an unrelated regenerated song list, which causes the UWP client's
+        // ClearTracks() + PopulateTracks(resp.data) to wipe today's entire list until re-entry.
+        // Re-fetch today's authoritative /eapi/v1/discovery/recommend/songs list (falling back
+        // to the cached/archived today list on transient failure), exclude disliked IDs, and
+        // wrap the result as RecommendDislikeResponse<Song> ({"code":200,"data":[...]}).
+        std::optional<std::wstring> rewritten;
+        std::wstring updatedTodayV1;
+        if (auto freshToday = FetchFreshTodayRecommendJson(request, *info, session.cookieHeader)) {
+            rewritten = BuildDailyDislikeResponseJson(*freshToday, dislikedIds, &updatedTodayV1);
+        }
+        if (!rewritten && !cachedTodayJson.empty()) {
+            rewritten = BuildDailyDislikeResponseJson(cachedTodayJson, dislikedIds, &updatedTodayV1);
+        }
+        if (!rewritten && !session.accountScopeHash.empty() && IsValidHistoryDate(today)) {
+            if (auto archived = ReadLocalDailyArchiveFile(LocalHistoryDirForScope(session.accountScopeHash), today)) {
+                rewritten = BuildDailyDislikeResponseJson(*archived, dislikedIds, &updatedTodayV1);
+            }
+        }
+        if (!rewritten || epoch != NcmAuthEpoch()) return;
+
+        {
+            std::lock_guard lock(g_mutex);
+            if (g_state.epoch == epoch && g_state.scopeHash == session.accountScopeHash &&
+                g_state.lastTodayDate == today && !updatedTodayV1.empty()) {
+                g_state.lastTodayRecommendJson = updatedTodayV1;
+            }
+        }
+        if (!session.accountScopeHash.empty() && IsValidHistoryDate(today) && !updatedTodayV1.empty()) {
+            auto scope = session.accountScopeHash;
+            ThreadPool::RunAsync(
+                [scope = std::move(scope), today, jsonText = std::move(updatedTodayV1)](IAsyncAction const&) {
+                    try {
+                        auto dir = LocalHistoryDirForScope(scope);
+                        if (SaveLocalDailyArchiveFile(dir, today, jsonText, MaxLocalArchiveFiles))
+                            ++NcmDailyHistoryCounters[1];
+                    } catch (...) {
+                        ++NcmDailyHistoryCounters[9];
+                    }
+                },
+                WorkItemPriority::Low);
+        }
+        ReplaceResponseJsonBody(response, *rewritten, wantsEncrypted);
+        ++NcmDailyHistoryCounters[6];
     } catch (...) {
         ++NcmDailyHistoryCounters[9];
     }

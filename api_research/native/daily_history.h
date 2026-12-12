@@ -7,6 +7,7 @@
 #include <cstdint>
 #include <functional>
 #include <optional>
+#include <set>
 #include <string>
 #include <string_view>
 #include <vector>
@@ -53,6 +54,15 @@ struct DailyHistoryLoadResult {
     std::wstring errorMessage;
 };
 
+struct DailyDislikeRequestInfo {
+    std::int64_t resType{};
+    std::int64_t resId{};
+    std::optional<bool> wantsEncrypted;
+    std::wstring headerJson;
+    bool stringHeader{};
+    std::wstring cookieHeader;
+};
+
 // Pure testable helpers (no user data, no UI, no network).
 std::wstring DailyRecommendDateFromUtcSeconds(std::uint64_t utcSeconds);
 bool IsValidHistoryDate(std::wstring_view date) noexcept;
@@ -64,6 +74,10 @@ std::vector<HistoryDateEntry> MergeHistoryDates(std::vector<std::wstring> const&
                                                 std::vector<std::wstring> const& localDates,
                                                 std::wstring const& todayDate);
 std::wstring ExtractAccountScopeIdFromUserSettingsJson(std::wstring_view accountJson);
+std::optional<DailyDislikeRequestInfo> ParseDailyDislikeEapiForm(std::wstring_view form) noexcept;
+std::optional<std::wstring> BuildDailyDislikeResponseJson(std::wstring_view recommendJson,
+                                                          std::set<std::int64_t> const& excludedIds,
+                                                          std::wstring* updatedRecommendJsonOut = nullptr) noexcept;
 
 // Testable local-archive primitives parameterized by directory.
 bool SaveLocalDailyArchiveFile(std::wstring const& directory, std::wstring const& date, std::wstring const& jsonUtf16,
@@ -73,10 +87,14 @@ std::optional<std::wstring> ReadLocalDailyArchiveFile(std::wstring const& direct
 
 // HTTP dispatch integration (expiry_dispatch.cpp).
 bool IsDailyRecommendRequest(winrt::Windows::Web::Http::HttpRequestMessage const& request) noexcept;
+bool IsDailyRecommendDislikeRequest(winrt::Windows::Web::Http::HttpRequestMessage const& request) noexcept;
 winrt::Windows::Web::Http::HttpResponseMessage
 TryServeDailyHistoryRequest(winrt::Windows::Web::Http::HttpRequestMessage const& request, std::uint64_t epoch) noexcept;
 void ObserveDailyRecommendTodayResponse(winrt::Windows::Web::Http::HttpResponseMessage const& response,
                                         std::uint64_t epoch) noexcept;
+void NormalizeDailyRecommendDislikeResponse(winrt::Windows::Web::Http::HttpRequestMessage const& request,
+                                            winrt::Windows::Web::Http::HttpResponseMessage const& response,
+                                            std::uint64_t epoch) noexcept;
 
 // UI <-> Core bridge (implemented in daily_history.cpp, consumed by daily_history_ui.cpp).
 DailyHistorySnapshot GetDailyHistorySnapshot(std::uint64_t epoch);
