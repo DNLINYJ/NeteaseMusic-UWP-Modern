@@ -4,9 +4,11 @@
 #include <windows.h>
 #include <appmodel.h>
 #include <d2d1.h>
+#include <dwmapi.h>
 #include <dwrite.h>
 #include <shellapi.h>
 #include <shlobj.h>
+#include <shobjidl_core.h>
 #include <wrl/client.h>
 
 #include "lrc_parser.h"
@@ -18,6 +20,7 @@
 #include <cstdio>
 #include <cstring>
 #include <string>
+#include <string_view>
 #include <vector>
 
 namespace {
@@ -180,6 +183,8 @@ struct AppState {
     bool trayMenuOpen{false};
     UINT wmTaskbarCreated{0};
     ULONGLONG lastVisibilityCheckMs{0};
+    ULONGLONG lastDesktopMigrateMs{0};
+    ComPtr<IVirtualDesktopManager> vdm;
     bool demoMode{false};
 
     std::wstring ipcDir;
@@ -362,9 +367,12 @@ void SendBarCommand(BarCommand cmd) {
     g_app.shm->cmdSeq.fetch_add(1, std::memory_order_acq_rel);
 }
 
+bool EnsureWindowOnCurrentDesktop(bool force) noexcept;
+
 void ApplyLockStyle(bool locked, bool showHint) {
     g_app.cfg.locked = locked;
     if (g_app.hwnd) {
+        EnsureWindowOnCurrentDesktop(true);
         LONG_PTR ex = GetWindowLongPtrW(g_app.hwnd, GWL_EXSTYLE);
         if (locked) {
             ex |= WS_EX_TRANSPARENT;
@@ -945,7 +953,81 @@ void ExecuteToolbarButton(ToolbarBtnId id) {
     }
 }
 
+bool IsSystemShellOrOverlayWindow(HWND candidate) noexcept {
+    wchar_t cls[64]{};
+    const int n = GetClassNameW(candidate, cls, static_cast<int>(std::size(cls)));
+    if (n <= 0) return false;
+    std::wstring_view sv(cls, static_cast<std::size_t>(n));
+    return sv == L"Shell_TrayWnd" || sv == L"Shell_SecondaryTrayWnd" || sv == L"NotifyIconOverflowWindow" ||
+           sv == L"TopLevelWindowForOverflowXamlIsland" || sv == L"#32768" || sv == L"Windows.UI.Core.CoreWindow" ||
+           sv == L"XamlExplorerHostIslandWindow" || sv == L"ForegroundStaging" || sv == L"MultitaskingViewFrame";
+}
+
+bool IsWindowCloakedByShell(HWND hwnd) noexcept {
+    DWORD cloaked = 0;
+    if (SUCCEEDED(DwmGetWindowAttribute(hwnd, DWMWA_CLOAKED, &cloaked, sizeof(cloaked)))) {
+        return (cloaked & DWM_CLOAKED_SHELL) != 0;
+    }
+    return false;
+}
+
+bool IsWindowOffCurrentDesktop(HWND hwnd) noexcept {
+    if (IsWindowCloakedByShell(hwnd)) return true;
+    if (g_app.vdm) {
+        BOOL onCurrent = TRUE;
+        if (SUCCEEDED(g_app.vdm->IsWindowOnCurrentVirtualDesktop(hwnd, &onCurrent)) && !onCurrent) {
+            return true;
+        }
+    }
+    return false;
+}
+
+bool HasOverlappingNonFullscreenWindowAbove(HWND hwnd) noexcept {
+    RECT selfRc{};
+    if (!GetWindowRect(hwnd, &selfRc)) return false;
+    HMONITOR mon = MonitorFromWindow(hwnd, MONITOR_DEFAULTTONEAREST);
+    MONITORINFO mi{};
+    mi.cbSize = sizeof(mi);
+    const bool hasMon = mon && GetMonitorInfoW(mon, &mi) != FALSE;
+
+    HWND cur = GetWindow(hwnd, GW_HWNDPREV);
+    int steps = 0;
+    while (cur && steps < 64) {
+        ++steps;
+        if (IsWindowVisible(cur) && !IsIconic(cur) && !IsWindowCloakedByShell(cur) &&
+            !IsSystemShellOrOverlayWindow(cur)) {
+            RECT r{};
+            RECT inter{};
+            if (GetWindowRect(cur, &r) && IntersectRect(&inter, &selfRc, &r)) {
+                // Respect genuine fullscreen videos/games covering the entire monitor.
+                const bool isFullscreen = hasMon && r.left <= mi.rcMonitor.left && r.top <= mi.rcMonitor.top &&
+                                          r.right >= mi.rcMonitor.right && r.bottom >= mi.rcMonitor.bottom;
+                if (isFullscreen) return false;
+                return true;
+            }
+        }
+        cur = GetWindow(cur, GW_HWNDPREV);
+    }
+    return false;
+}
+
+bool EnsureWindowOnCurrentDesktop(bool force) noexcept {
+    if (!g_app.hwnd || !IsWindow(g_app.hwnd)) return false;
+    const ULONGLONG now = GetTickCount64();
+    if (!force && (now - g_app.lastDesktopMigrateMs) < 400) return false;
+    if (!IsWindowOffCurrentDesktop(g_app.hwnd)) return false;
+    g_app.lastDesktopMigrateMs = now;
+    // Hiding and re-showing with SW_SHOWNOACTIVATE cleanly migrates a top-level window
+    // onto the active Windows 10/11 Virtual Desktop without stealing keyboard focus.
+    ShowWindow(g_app.hwnd, SW_HIDE);
+    ShowWindow(g_app.hwnd, SW_SHOWNOACTIVATE);
+    SetWindowPos(g_app.hwnd, HWND_TOPMOST, 0, 0, 0, 0, SWP_NOMOVE | SWP_NOSIZE | SWP_NOACTIVATE);
+    g_app.dirty = true;
+    return true;
+}
+
 void ShowTrayContextMenu() {
+    EnsureWindowOnCurrentDesktop(true);
     HMENU menu = CreatePopupMenu();
     if (!menu) return;
     AppendMenuW(menu, MF_STRING, kMenuToggleLock,
@@ -1056,16 +1138,18 @@ void OnTick() {
 
     const ULONGLONG now = GetTickCount64();
     if (g_app.hwnd && !g_app.dragging && g_app.resizingEdge == 0 && !g_app.trayMenuOpen &&
-        (now - g_app.lastVisibilityCheckMs) >= 2000) {
+        (now - g_app.lastVisibilityCheckMs) >= 250) {
         g_app.lastVisibilityCheckMs = now;
-        const bool visible = IsWindowVisible(g_app.hwnd) != FALSE;
-        const bool topmost = (GetWindowLongPtrW(g_app.hwnd, GWL_EXSTYLE) & WS_EX_TOPMOST) != 0;
-        if (!visible) {
-            ShowWindow(g_app.hwnd, SW_SHOWNOACTIVATE);
-            g_app.dirty = true;
-        }
-        if (!visible || !topmost) {
-            SetWindowPos(g_app.hwnd, HWND_TOPMOST, 0, 0, 0, 0, SWP_NOMOVE | SWP_NOSIZE | SWP_NOACTIVATE);
+        if (!EnsureWindowOnCurrentDesktop(false)) {
+            const bool visible = IsWindowVisible(g_app.hwnd) != FALSE && !IsIconic(g_app.hwnd);
+            const bool topmost = (GetWindowLongPtrW(g_app.hwnd, GWL_EXSTYLE) & WS_EX_TOPMOST) != 0;
+            if (!visible) {
+                ShowWindow(g_app.hwnd, SW_SHOWNOACTIVATE);
+                g_app.dirty = true;
+            }
+            if (!visible || !topmost || HasOverlappingNonFullscreenWindowAbove(g_app.hwnd)) {
+                SetWindowPos(g_app.hwnd, HWND_TOPMOST, 0, 0, 0, 0, SWP_NOMOVE | SWP_NOSIZE | SWP_NOACTIVATE);
+            }
         }
     }
     if (!g_app.toastText.empty()) {
@@ -1378,6 +1462,7 @@ int WINAPI wWinMain(HINSTANCE hInstance, HINSTANCE, PWSTR, int) {
     }
 
     g_app.wmTaskbarCreated = RegisterWindowMessageW(L"TaskbarCreated");
+    (void)CoCreateInstance(CLSID_VirtualDesktopManager, nullptr, CLSCTX_ALL, IID_PPV_ARGS(&g_app.vdm));
     InitTrayIcon();
     RegisterHotKey(g_app.hwnd, kHotkeyToggleLock, MOD_CONTROL | MOD_ALT, 'L');
 
@@ -1406,6 +1491,15 @@ int WINAPI wWinMain(HINSTANCE hInstance, HINSTANCE, PWSTR, int) {
     if (g_app.dibBmp) DeleteObject(g_app.dibBmp);
     if (g_app.memDc) DeleteDC(g_app.memDc);
     CloseSharedMemory();
+    g_app.vdm.Reset();
+    g_app.dcRt.Reset();
+    g_app.roundStroke.Reset();
+    g_app.fmtPrimary.Reset();
+    g_app.fmtSecondary.Reset();
+    g_app.fmtToolbar.Reset();
+    g_app.fmtToast.Reset();
+    g_app.dwriteFactory.Reset();
+    g_app.d2dFactory.Reset();
     releaseMutexAndCleanup();
     return 0;
 }
