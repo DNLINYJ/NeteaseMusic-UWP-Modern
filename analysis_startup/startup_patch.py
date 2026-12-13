@@ -67,6 +67,13 @@ PLAYBACK_WAIT_VA = 0x180F9EB10
 PLAYBACK_WAIT_BEFORE = bytes.fromhex("803800 488bc8 ff156c42b7ff")
 PLAYBACK_WAIT_AFTER = b"\x90" * len(PLAYBACK_WAIT_BEFORE)
 
+# App.ReduceMemoryUsage (0x180F3B420): skip clearing Window.Current.Content = null while
+# minimized so desktop UI state and injected controls survive background memory trims,
+# while still executing GC.Collect() at 0x180F3B4B8.
+REDUCE_MEM_VA = 0x180F3B429
+REDUCE_MEM_BEFORE = bytes.fromhex("0f8489000000")  # je 0x180f3b4b8
+REDUCE_MEM_AFTER = bytes.fromhex("e98a00000090")  # jmp 0x180f3b4b8; nop
+
 
 def asm(source, address):
     encoding, _ = Ks(KS_ARCH_X86, KS_MODE_64).asm(source, address)
@@ -125,6 +132,9 @@ def check_startup_baseline(pe):
         (0x180F9EB0B, "e8e0a4eaff 803800 488bc8 ff156c42b7ff"),
         (0x180F3EABB, "4885d2 7459"),
         (0x180F3E8DD, "4885db 0f84aa000000"),
+        # App.ReduceMemoryUsage prologue, branch to GC.Collect, and epilogue
+        (0x180F3B420, "53 4883ec20 80795800 0f8489000000"),
+        (0x180F3B4B8, "ff15ca88bdff 90 4883c420 5b c3"),
     )
     for va, expected in windows:
         _guard(pe, va, expected)
@@ -349,11 +359,17 @@ def startup_blocks(pe):
 
 
 def patch_playback_wait(pe):
-    """Remove blocking Task.Wait() under lock(+0x88) in PlaybackService.Init."""
+    """Remove blocking Task.Wait() under lock(+0x88) in PlaybackService.Init and keep UI intact on minimize."""
     check_startup_baseline(pe)
     pe.patch(
         "Remove blocking UI Task.Wait() under lock in PlaybackService.Init",
         pe.offset(PLAYBACK_WAIT_VA),
         PLAYBACK_WAIT_BEFORE,
         PLAYBACK_WAIT_AFTER,
+    )
+    pe.patch(
+        "Keep Window.Current.Content intact in App.ReduceMemoryUsage while still running GC.Collect",
+        pe.offset(REDUCE_MEM_VA),
+        REDUCE_MEM_BEFORE,
+        REDUCE_MEM_AFTER,
     )

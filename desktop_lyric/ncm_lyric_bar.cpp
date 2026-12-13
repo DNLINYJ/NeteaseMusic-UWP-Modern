@@ -177,6 +177,9 @@ struct AppState {
     HWND hwnd{nullptr};
     HICON trayIcon{nullptr};
     bool trayAdded{false};
+    bool trayMenuOpen{false};
+    UINT wmTaskbarCreated{0};
+    ULONGLONG lastVisibilityCheckMs{0};
     bool demoMode{false};
 
     std::wstring ipcDir;
@@ -539,16 +542,22 @@ void RequestCleanExit() {
     }
 }
 
+bool EnsureDcRenderTarget() {
+    if (g_app.dcRt) return true;
+    if (!g_app.d2dFactory) return false;
+    D2D1_RENDER_TARGET_PROPERTIES props = D2D1::RenderTargetProperties(
+        D2D1_RENDER_TARGET_TYPE_DEFAULT, D2D1::PixelFormat(DXGI_FORMAT_B8G8R8A8_UNORM, D2D1_ALPHA_MODE_PREMULTIPLIED),
+        96.0f, 96.0f);
+    return SUCCEEDED(g_app.d2dFactory->CreateDCRenderTarget(&props, g_app.dcRt.GetAddressOf()));
+}
+
 bool InitD2D() {
     if (FAILED(D2D1CreateFactory(D2D1_FACTORY_TYPE_SINGLE_THREADED, g_app.d2dFactory.GetAddressOf()))) return false;
     if (FAILED(DWriteCreateFactory(DWRITE_FACTORY_TYPE_SHARED, __uuidof(IDWriteFactory),
                                    reinterpret_cast<IUnknown**>(g_app.dwriteFactory.GetAddressOf())))) {
         return false;
     }
-    D2D1_RENDER_TARGET_PROPERTIES props = D2D1::RenderTargetProperties(
-        D2D1_RENDER_TARGET_TYPE_DEFAULT, D2D1::PixelFormat(DXGI_FORMAT_B8G8R8A8_UNORM, D2D1_ALPHA_MODE_PREMULTIPLIED),
-        96.0f, 96.0f);
-    if (FAILED(g_app.d2dFactory->CreateDCRenderTarget(&props, g_app.dcRt.GetAddressOf()))) return false;
+    if (!EnsureDcRenderTarget()) return false;
 
     D2D1_STROKE_STYLE_PROPERTIES strokeProps =
         D2D1::StrokeStyleProperties(D2D1_CAP_STYLE_ROUND, D2D1_CAP_STYLE_ROUND, D2D1_CAP_STYLE_ROUND,
@@ -755,7 +764,7 @@ void DrawOutlinedLine(std::wstring const& text, IDWriteTextFormat* fmt, float le
 }
 
 void RenderFrame() {
-    if (!g_app.hwnd || !g_app.dcRt) return;
+    if (!g_app.hwnd || !EnsureDcRenderTarget()) return;
     if (!EnsureDib(g_app.winW, g_app.winH)) return;
     EnsureTextFormats();
 
@@ -873,7 +882,13 @@ void RenderFrame() {
     }
 
     (void)scale;
-    g_app.dcRt->EndDraw();
+    const HRESULT endHr = g_app.dcRt->EndDraw();
+    if (endHr == D2DERR_RECREATE_TARGET) {
+        g_app.dcRt.Reset();
+        g_app.dirty = true;
+        return;
+    }
+    if (FAILED(endHr)) return;
 
     POINT ptDst{g_app.winX, g_app.winY};
     SIZE sz{g_app.winW, g_app.winH};
@@ -943,8 +958,10 @@ void ShowTrayContextMenu() {
     POINT pt{};
     GetCursorPos(&pt);
     SetForegroundWindow(g_app.hwnd);
+    g_app.trayMenuOpen = true;
     const UINT cmd =
         TrackPopupMenu(menu, TPM_RETURNCMD | TPM_NONOTIFY | TPM_RIGHTBUTTON, pt.x, pt.y, 0, g_app.hwnd, nullptr);
+    g_app.trayMenuOpen = false;
     DestroyMenu(menu);
 
     switch (cmd) {
@@ -987,8 +1004,10 @@ bool PollSharedMemoryAndCheckLiveness() {
     if (g_app.uwpProcess && WaitForSingleObject(g_app.uwpProcess, 0) == WAIT_OBJECT_0) {
         return false;
     }
+    // Only fall back to heartbeat timeout if we could not open a SYNCHRONIZE handle to NeteaseMusic.exe.
+    // When uwpProcess is open and still running, a brief heartbeat pause (e.g. during PLM/suspend) must not kill the bar.
     const ULONGLONG uwpBeat = g_app.shm->uwpHeartbeatMs.load(std::memory_order_acquire);
-    if (uwpBeat > 0 && now > uwpBeat && (now - uwpBeat) > 7000) {
+    if (!g_app.uwpProcess && uwpBeat > 0 && now > uwpBeat && (now - uwpBeat) > 7000) {
         return false;
     }
 
@@ -1036,6 +1055,19 @@ void OnTick() {
     }
 
     const ULONGLONG now = GetTickCount64();
+    if (g_app.hwnd && !g_app.dragging && g_app.resizingEdge == 0 && !g_app.trayMenuOpen &&
+        (now - g_app.lastVisibilityCheckMs) >= 2000) {
+        g_app.lastVisibilityCheckMs = now;
+        const bool visible = IsWindowVisible(g_app.hwnd) != FALSE;
+        const bool topmost = (GetWindowLongPtrW(g_app.hwnd, GWL_EXSTYLE) & WS_EX_TOPMOST) != 0;
+        if (!visible) {
+            ShowWindow(g_app.hwnd, SW_SHOWNOACTIVATE);
+            g_app.dirty = true;
+        }
+        if (!visible || !topmost) {
+            SetWindowPos(g_app.hwnd, HWND_TOPMOST, 0, 0, 0, 0, SWP_NOMOVE | SWP_NOSIZE | SWP_NOACTIVATE);
+        }
+    }
     if (!g_app.toastText.empty()) {
         if (now >= g_app.toastUntilMs) {
             g_app.toastText.clear();
@@ -1053,6 +1085,11 @@ void OnTick() {
 }
 
 LRESULT CALLBACK WndProc(HWND hwnd, UINT msg, WPARAM wParam, LPARAM lParam) {
+    if (g_app.wmTaskbarCreated != 0 && msg == g_app.wmTaskbarCreated) {
+        RemoveTrayIcon();
+        InitTrayIcon();
+        return 0;
+    }
     switch (msg) {
     case WM_TIMER:
         if (wParam == kTimerId) OnTick();
@@ -1340,6 +1377,7 @@ int WINAPI wWinMain(HINSTANCE hInstance, HINSTANCE, PWSTR, int) {
         return 4;
     }
 
+    g_app.wmTaskbarCreated = RegisterWindowMessageW(L"TaskbarCreated");
     InitTrayIcon();
     RegisterHotKey(g_app.hwnd, kHotkeyToggleLock, MOD_CONTROL | MOD_ALT, 'L');
 

@@ -5,6 +5,8 @@
 
 extern "C" {
 extern __declspec(dllexport) std::atomic<std::uint64_t> NcmStartupMediaCounters[6];
+// [0] attempts, [1] allowedUnconstrained, [2] allowedFallback, [3] denied, [4] revoked, [5] lastHresult
+extern __declspec(dllexport) std::atomic<std::uint64_t> NcmKeepAliveCounters[6];
 }
 
 namespace ncm {

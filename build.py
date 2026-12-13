@@ -48,7 +48,7 @@ def run(args, cwd=ROOT, env=None):
 
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("--version", default="3.1.0.55")
+    parser.add_argument("--version", default="3.1.0.56")
     parser.add_argument("--test-identity", action="store_true", help="Isolated installation for runtime validation")
     parser.add_argument("--sdk", type=Path, default=Path(r"D:\Windows Kits\10\bin\10.0.26100.0\x64"))
     parser.add_argument("--skip-native-build", action="store_true")
@@ -180,7 +180,8 @@ def main():
         raise ValueError("Missing Capabilities anchor in AppxManifest.xml")
     manifest = manifest.replace(
         dev_cap,
-        '<rescap:Capability Name="runFullTrust" />\n    ' + dev_cap,
+        '<rescap:Capability Name="runFullTrust" />\n'
+        '    <rescap:Capability Name="extendedExecutionUnconstrained" />\n    ' + dev_cap,
         1,
     )
     ET.fromstring(manifest)  # Check well-formedness after the narrow edit.

@@ -680,6 +680,18 @@ class StartupPatchEmulationTests(unittest.TestCase):
         self.assertEqual(dst, 0x180F9EB23)
         self.assertEqual(emu.u8(svc + 0x90), 1)
 
+    def test_reduce_memory_usage_keeps_window_content(self):
+        off = PATCHED_PE.offset(sp.REDUCE_MEM_VA)
+        self.assertEqual(PATCHED_BYTES[off : off + 6], sp.REDUCE_MEM_AFTER)
+        emu = Emu()
+        app_this = DATA + 0x7200
+        emu.set_u8(app_this + 0x58, 1)  # _isInBackgroundMode == true
+        emu.uc.reg_write(UC_X86_REG_RCX, app_this)
+        emu.uc.reg_write(UC_X86_REG_RSP, STACK_TOP - 0x40)
+        # Must jump directly to GC.Collect at 0x180F3B4B8 without touching Window.Current.Content
+        dst = emu.run(0x180F3B420, [0x180F3B4B8, 0x180F3B42F])
+        self.assertEqual(dst, 0x180F3B4B8)
+
 
 if __name__ == "__main__":
     unittest.main(verbosity=2)
